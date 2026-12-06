@@ -13,5 +13,4 @@ dag_config = {
 "default_args": default_args,
 }
 
-if _ _name_ _ == "_ _main_ _":
-print("DAG ready:", dag_config["dag_id"])
+if __name__ == "__main__":print("DAG ready:", dag_config["dag_id"])
