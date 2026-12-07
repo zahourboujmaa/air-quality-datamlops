@@ -26,7 +26,7 @@ DB_CONFIG = {
     'port': int(os.getenv('POSTGRES_PORT', '5432')),
     'dbname': os.getenv('POSTGRES_DB', 'air_quality_db'),
     'user': os.getenv('POSTGRES_USER', 'admin'),
-    'password': os.getenv('POSTGRES_PASSWORD', 'admin'),
+    'password': os.getenv('POSTGRES_PASSWORD', 'adminpassword'),
 }
 
 def aggregate_rows(rows):
