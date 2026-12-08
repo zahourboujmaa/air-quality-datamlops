@@ -22,6 +22,7 @@ def load_from_postgres() -> pd.DataFrame:
     query = """
         SELECT sensor_id, timestamp, pm2_5, pm10
         FROM air_quality_measurements
+        WHERE timestamp < date_trunc('hour', CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
         ORDER BY timestamp ASC;
     """
     try:
@@ -32,13 +33,13 @@ def load_from_postgres() -> pd.DataFrame:
         conn.close()
 
 
-def prepare_features(mesures: pd.DataFrame, freq: str = "min") -> pd.DataFrame:
+def prepare_features(mesures: pd.DataFrame) -> pd.DataFrame:
     mesures = mesures.copy()
     mesures["timestamp"] = pd.to_datetime(mesures["timestamp"], utc=True, format="mixed")
-    mesures["timestamp"] = mesures["timestamp"].dt.floor(freq)
+    mesures["timestamp"] = mesures["timestamp"].dt.floor("h")
     mesures = mesures.groupby(["sensor_id", "timestamp"], as_index=False)[["pm2_5", "pm10"]].mean()
 
-    pas = pd.Timedelta(minutes=1) if freq == "min" else pd.Timedelta(hours=1)
+    pas = pd.Timedelta(hours=1)
 
     cibles = mesures[["sensor_id", "timestamp", "pm2_5"]].rename(columns={
         "timestamp": "timestamp_h1",
@@ -58,29 +59,19 @@ def prepare_features(mesures: pd.DataFrame, freq: str = "min") -> pd.DataFrame:
     return dataset.sort_values(["timestamp", "sensor_id"]).reset_index(drop=True)
 
 
-def build_dataset(csv_path: str = "historique_simule.csv") -> pd.DataFrame:
-    try:
-        mesures_pg = load_from_postgres()
-        dataset_pg = prepare_features(mesures_pg, freq="min")
-        if dataset_pg["timestamp"].nunique() < 15:
-            raise ValueError(
-                f"Seulement {dataset_pg['timestamp'].nunique()} minute(s) disponible(s) dans PostgreSQL (15 requises)"
-            )
-        print(f"Dataset construit depuis PostgreSQL : {len(dataset_pg)} lignes ({dataset_pg['timestamp'].nunique()} minutes).")
-        return dataset_pg
-
-    except Exception as e:
-        print(f"[INFO] {e} -> Bascule vers le fichier CSV de secours : {csv_path}")
-        if not os.path.exists(csv_path):
-            raise FileNotFoundError(f"Fichier CSV introuvable : {csv_path}")
-        mesures_csv = pd.read_csv(csv_path)
-        dataset_csv = prepare_features(mesures_csv, freq="h")
-        print(f"Dataset construit depuis CSV : {len(dataset_csv)} lignes.")
-        return dataset_csv
+def build_dataset() -> pd.DataFrame:
+    dataset = prepare_features(load_from_postgres())
+    heures = dataset["timestamp"].nunique()
+    if heures < 10:
+        raise ValueError(
+            f"PostgreSQL : {heures} heure(s) exploitable(s) pour H+1, 10 requises."
+        )
+    print(f"Dataset PostgreSQL : {len(dataset)} lignes, {heures} heures exploitables.")
+    return dataset
 
 
 if __name__ == "__main__":
-    dataset = build_dataset("historique_simule.csv")
+    dataset = build_dataset()
     print("Nombre de lignes pretes :", len(dataset))
     colonnes = ["sensor_id", "timestamp", "pm2_5_lag1", "pm2_5", "pm2_5_h1"]
     print(dataset[colonnes].head().to_string(index=False))

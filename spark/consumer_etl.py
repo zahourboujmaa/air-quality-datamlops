@@ -1,5 +1,5 @@
 import json
-import os
+from datetime import timedelta
 import joblib
 import pandas as pd
 import psycopg2
@@ -18,7 +18,7 @@ conn = psycopg2.connect(
 conn.autocommit = True
 cur = conn.cursor()
 
-# 2. إنشاء جدول القياسات وإضافة عمود التوقع H+1 تلقائياً
+# 2. إنشاء جدول القياسات وإضافة عمود Prevision H+1 تلقائياً
 cur.execute("""
 CREATE TABLE IF NOT EXISTS air_quality_measurements (
     id SERIAL PRIMARY KEY,
@@ -53,7 +53,7 @@ def load_model():
         if exp:
             runs = client.search_runs(
                 experiment_ids=[exp.experiment_id],
-                filter_string="status = 'FINISHED'",
+                filter_string="status = 'FINISHED' AND params.horizon_hours = '1'",
                 order_by=["start_time DESC"],
                 max_results=1
             )
@@ -61,16 +61,46 @@ def load_model():
                 run_id = runs[0].info.run_id
                 local_path = client.download_artifacts(run_id, "model/best_forecast_model.pkl")
                 forecast_model = joblib.load(local_path)
-                print(f"✅ تم تحميل موديل التوقع من MLflow (Run: {run_id[:8]})!")
+                print(f"Modele de prevision charge depuis MLflow (run : {run_id[:8]}).")
     except Exception as e:
         forecast_model = None
 
 load_model()
 if forecast_model is None:
-    print("⚠️ الموديل مازال ما تسجلش فـ MLflow. غايتسجل None مؤقتاً حتى تشغل train.py.")
+    print("Modele indisponible dans MLflow. Les previsions restent vides.")
 
-# ذاكرة مؤقتة لحفظ آخر قياس (lag1) لكل حساس
-historique_precedent = {}
+def predict_hour(sensor_id, timestamp):
+    # Les timestamps PostgreSQL sont stockés sans fuseau, en UTC.
+    target_hour = pd.to_datetime(timestamp, utc=True).floor("h").tz_localize(None)
+    previous_hour = target_hour - timedelta(hours=1)
+    lag_hour = previous_hour - timedelta(hours=1)
+    cur.execute(
+        """
+        SELECT date_trunc('hour', timestamp), AVG(pm2_5), AVG(pm10)
+        FROM air_quality_measurements
+        WHERE sensor_id = %s AND timestamp >= %s AND timestamp < %s
+        GROUP BY 1
+        ORDER BY 1;
+        """,
+        (sensor_id, lag_hour.to_pydatetime(), target_hour.to_pydatetime()),
+    )
+    rows = cur.fetchall()
+    if len(rows) != 2:
+        return None
+    _, pm25_lag, pm10_lag = rows[0]
+    _, pm25, pm10 = rows[1]
+    if None in (pm25_lag, pm10_lag, pm25, pm10):
+        return None
+
+    features = pd.DataFrame([{
+        "pm2_5": pm25,
+        "pm10": pm10,
+        "pm2_5_lag1": pm25_lag,
+        "pm10_lag1": pm10_lag,
+    }])
+    return round(float(forecast_model.predict(features)[0]), 2)
+
+
 msg_count = 0
 
 consumer = KafkaConsumer(
@@ -85,7 +115,7 @@ producer = KafkaProducer(
     value_serializer=lambda v: json.dumps(v).encode('utf-8')
 )
 
-print("المستقبل (Consumer ETL) قيد التشغيل وينتظر البيانات...")
+print("Consumer ETL pret. En attente de mesures Kafka...")
 
 for message in consumer:
     record = message.value
@@ -105,21 +135,12 @@ for message in consumer:
     is_anomaly = bool(pm2_5 > 75.0 or pm10 > 150.0)
     predicted_h1 = None
 
-    # حساب توقع PM2.5 بعد ساعة (H+1)
-    if forecast_model is not None and sensor_id in historique_precedent:
-        prev = historique_precedent[sensor_id]
-        features = pd.DataFrame([{
-            "pm2_5": pm2_5,
-            "pm10": pm10,
-            "pm2_5_lag1": prev["pm2_5"],
-            "pm10_lag1": prev["pm10"]
-        }])
+    if forecast_model is not None:
         try:
-            predicted_h1 = round(float(forecast_model.predict(features)[0]), 2)
-        except Exception:
-            predicted_h1 = None
+            predicted_h1 = predict_hour(sensor_id, record["timestamp"])
+        except Exception as exc:
+            print(f"Prevision indisponible pour {sensor_id}: {exc}")
 
-    historique_precedent[sensor_id] = {"pm2_5": pm2_5, "pm10": pm10}
     record["predicted_pm25_h1"] = predicted_h1
 
     cur.execute("""
@@ -136,6 +157,6 @@ for message in consumer:
     producer.send('processed_data', value=record)
     if is_anomaly:
         producer.send('anomalies', value=record)
-        print(f"[تنبيه شذوذ] {sensor_id} -> PM2.5={pm2_5} | التوقع H+1={predicted_h1}")
+        print(f"[ALERTE ANOMALIE] {sensor_id} -> PM2.5={pm2_5} | Prevision H+1={predicted_h1}")
     else:
-        print(f"[تم الحفظ] {sensor_id} -> PM2.5={pm2_5} | التوقع H+1={predicted_h1}")
+        print(f"[MESURE ENREGISTREE] {sensor_id} -> PM2.5={pm2_5} | Prevision H+1={predicted_h1}")

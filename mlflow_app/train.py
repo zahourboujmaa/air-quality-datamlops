@@ -1,4 +1,3 @@
-import argparse
 import os
 import joblib
 import mlflow
@@ -29,8 +28,8 @@ def split_dataset(dataset):
     return train, validation, test
 
 
-def main(csv_path):
-    dataset = build_dataset(csv_path)
+def main():
+    dataset = build_dataset()
     train, validation, test = split_dataset(dataset)
 
     modeles = {
@@ -74,6 +73,7 @@ def main(csv_path):
     joblib.dump(modeles[meilleur_ml], model_file)
 
     with mlflow.start_run(run_name=f"Train_{meilleur_ml}"):
+        mlflow.log_param("horizon_hours", 1)
         mlflow.log_param("selected_method", selection)
         mlflow.log_param("registered_ml_model", meilleur_ml)
         mlflow.log_metric("mae_test", mae_test)
@@ -83,14 +83,11 @@ def main(csv_path):
             mlflow.log_metric(f"val_mae_{clean_name}", score)
 
         mlflow.log_artifact(model_file, artifact_path="model")
-        print(f"\n✅ تم تسجيل الموديل ({meilleur_ml}) في MLflow بنجاح!")
+        print(f"\nModele ({meilleur_ml}) sauvegarde dans les artefacts MLflow.")
 
     if os.path.exists(model_file):
         os.remove(model_file)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Evaluation des previsions de PM2.5 a H+1.")
-    parser.add_argument("csv", nargs="?", default="historique_simule.csv")
-    args = parser.parse_args()
-    main(args.csv)
+    main()
