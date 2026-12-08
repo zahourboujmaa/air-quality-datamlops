@@ -5,6 +5,3 @@ scikit-learn
 mlflow
 fastapi
 uvicorn
-git add .
-git commit -m "Complete Element 3: Add FastAPI service for predictions, anomalies and model retraining"
-git push origin main
