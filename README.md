@@ -15,7 +15,7 @@ Le système suit une architecture orientée événements (Event-Driven) couplée
    - Charge dynamiquement le dernier modèle de prévision depuis **MLflow** pour prédire le niveau de **PM2.5 à H+1** (`predicted_pm25_h1`) en utilisant l'historique récent du capteur (`lag1`).
    - Stocke les données enrichies dans **PostgreSQL** (`air_quality_measurements`) et route les flux vers les topics `processed_data` et `anomalies`.
 3. **Entraînement & Tracking MLOps (`mlflow_app/`)** :
-   - `prepare_dataset.py` : Extrait les séries temporelles depuis PostgreSQL (avec bascule automatique sur `historique_simule.csv` lors de l'initialisation) et génère les variables décalées (`lag1`) et cibles (`H+1`).
+   - `prepare_dataset.py` : Extrait les mesures depuis PostgreSQL et construit les variables horaires et la cible H+1 par capteur. L'entraînement demande au moins dix heures exploitables après préparation.
    - `train.py` : Évalue et compare trois approches (*Persistance*, *Régression Linéaire*, *Random Forest*) via la métrique **MAE**, puis enregistre le meilleur modèle dans **MLflow**.
 4. **API REST (`api/main.py`)** : Expose les mesures, les dernières prévisions par capteur, les alertes d'anomalies et permet de déclencher le réentraînement du modèle à la demande via **FastAPI**.
 
@@ -37,5 +37,4 @@ air-quality-datamlops/
 ├── spark/
 │   └── consumer_etl.py      # Consommateur ETL, inférence MLflow et stockage PostgreSQL
 ├── docker-compose.yml       # Infrastructure (Kafka, Zookeeper, PostgreSQL, MLflow)
-├── historique_simule.csv    # Jeu de données historique de secours (cold-start)
 └── requirements.txt         # Dépendances Python du projet
