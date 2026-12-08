@@ -1,95 +1,157 @@
 import os
+import sys
 import subprocess
 from typing import Optional
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from fastapi import FastAPI, HTTPException, Query
 
+# Force UTF-8 encoding on Windows to prevent UnicodeEncodeError during /retrain
+os.environ["PYTHONUTF8"] = "1"
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8")
+
 app = FastAPI(
     title="Air Quality MLOps API",
     description="API de consultation des mesures, anomalies et prévisions PM2.5 (H+1)",
-    version="1.0.0"
+    version="1.0.0",
 )
 
+DB_CONFIG = {
+    "host": os.getenv("POSTGRES_HOST", "localhost"),
+    "port": int(os.getenv("POSTGRES_PORT", "5432")),
+    "dbname": os.getenv("POSTGRES_DB", "air_quality_db"),
+    "user": os.getenv("POSTGRES_USER", "admin"),
+    "password": os.getenv("POSTGRES_PASSWORD", "admin123"),
+}
+
+
 def get_db_connection():
-    return psycopg2.connect(
-        host=os.getenv("POSTGRES_HOST", "localhost"),
-        database=os.getenv("POSTGRES_DB", "air_quality_db"),
-        user=os.getenv("POSTGRES_USER", "admin"),
-        password=os.getenv("POSTGRES_PASSWORD", "adminpassword"),
-        port=os.getenv("POSTGRES_PORT", "5432"),
-        cursor_factory=RealDictCursor
-    )
+    return psycopg2.connect(**DB_CONFIG, cursor_factory=RealDictCursor)
+
 
 @app.get("/")
 def root():
-    return {"status": "online", "service": "Air Quality MLOps API"}
+    return {
+        "status": "online",
+        "service": "Air Quality MLOps API",
+        "endpoints": [
+            "/measurements",
+            "/predictions/latest",
+            "/anomalies",
+            "/retrain",
+        ],
+    }
+
 
 @app.get("/measurements")
 def get_measurements(
     sensor_id: Optional[str] = Query(None, description="Filtrer par capteur (ex: CAP_001)"),
-    limit: int = Query(20, ge=1, le=500)
+    limit: int = Query(20, ge=1, le=200),
 ):
-    conn = get_db_connection()
-    cur = conn.cursor()
-    if sensor_id:
-        cur.execute("""
-            SELECT * FROM air_quality_measurements
-            WHERE sensor_id = %s
-            ORDER BY timestamp DESC LIMIT %s;
-        """, (sensor_id, limit))
-    else:
-        cur.execute("""
-            SELECT * FROM air_quality_measurements
-            ORDER BY timestamp DESC LIMIT %s;
-        """, (limit,))
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    return {"count": len(rows), "data": rows}
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        if sensor_id:
+            cur.execute(
+                """
+                SELECT sensor_id, timestamp, pm2_5, pm10, predicted_pm25_h1, is_anomaly
+                FROM air_quality_measurements
+                WHERE sensor_id = %s
+                ORDER BY timestamp DESC
+                LIMIT %s;
+                """,
+                (sensor_id, limit),
+            )
+        else:
+            cur.execute(
+                """
+                SELECT sensor_id, timestamp, pm2_5, pm10, predicted_pm25_h1, is_anomaly
+                FROM air_quality_measurements
+                ORDER BY timestamp DESC
+                LIMIT %s;
+                """,
+                (limit,),
+            )
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+        return {"count": len(rows), "measurements": rows}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Erreur base de données: {str(e)}")
+
 
 @app.get("/predictions/latest")
 def get_latest_predictions():
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("""
-        SELECT DISTINCT ON (sensor_id)
-            sensor_id, timestamp, pm2_5, pm10, predicted_pm25_h1, is_anomaly
-        FROM air_quality_measurements
-        ORDER BY sensor_id, timestamp DESC;
-    """)
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    return {"sensors": rows}
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT DISTINCT ON (sensor_id)
+                sensor_id,
+                timestamp,
+                pm2_5,
+                pm10,
+                predicted_pm25_h1,
+                is_anomaly
+            FROM air_quality_measurements
+            ORDER BY sensor_id, timestamp DESC;
+            """
+        )
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+        return {"sensors": rows}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Erreur lors de la récupération des prévisions: {str(e)}")
+
 
 @app.get("/anomalies")
 def get_anomalies(limit: int = Query(20, ge=1, le=200)):
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("""
-        SELECT * FROM air_quality_measurements
-        WHERE is_anomaly = TRUE
-        ORDER BY timestamp DESC LIMIT %s;
-    """, (limit,))
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    return {"count": len(rows), "anomalies": rows}
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT sensor_id, timestamp, pm2_5, pm10, predicted_pm25_h1, is_anomaly
+            FROM air_quality_measurements
+            WHERE is_anomaly = TRUE
+            ORDER BY timestamp DESC
+            LIMIT %s;
+            """,
+            (limit,),
+        )
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+        return {"count": len(rows), "anomalies": rows}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Erreur lors de la récupération des anomalies: {str(e)}")
+
 
 @app.post("/retrain")
 def trigger_retrain():
     try:
+        env = os.environ.copy()
+        env["PYTHONUTF8"] = "1"
         result = subprocess.run(
-            ["python", "mlflow_app/train.py"],
+            [sys.executable, "mlflow_app/train.py"],
             capture_output=True,
             text=True,
-            check=True
+            encoding="utf-8",
+            env=env,
+            check=True,
         )
         return {
             "status": "success",
-            "message": "Modèle réentraîné et enregistré dans MLflow.",
-            "logs": result.stdout
+            "message": "Réentraînement terminé et nouveau modèle enregistré dans MLflow.",
+            "logs": result.stdout.strip().splitlines()[-10:],
         }
     except subprocess.CalledProcessError as e:
-        raise HTTPException(status_code=500, detail=f"Erreur lors de l'entraînement: {e.stderr}")
+        error_msg = e.stderr or e.stdout or str(e)
+        raise HTTPException(status_code=500, detail=f"Erreur lors de l'entraînement: {error_msg}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Erreur inattendue: {str(e)}")
