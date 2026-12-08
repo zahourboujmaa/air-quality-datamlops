@@ -83,7 +83,7 @@ def main():
             mlflow.log_metric(f"val_mae_{clean_name}", score)
 
         mlflow.log_artifact(model_file, artifact_path="model")
-        print(f"\n✅ تم تسجيل الموديل ({meilleur_ml}) في MLflow بنجاح!")
+        print(f"\nModele ({meilleur_ml}) sauvegarde dans les artefacts MLflow.")
 
     if os.path.exists(model_file):
         os.remove(model_file)

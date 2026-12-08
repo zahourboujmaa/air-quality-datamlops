@@ -15,7 +15,7 @@ sensors = [
     {"id": "CAP_003", "lat": 34.0209, "lon": -6.8416}   # الرباط
 ]
 
-print("بدء تشغيل محاكي المستشعرات (اضغط Ctrl+C للإيقاف)...")
+print("Demarrage du simulateur de capteurs (Ctrl+C pour arreter)...")
 
 while True:
     sensor = random.choice(sensors)
@@ -38,5 +38,5 @@ while True:
     }
     
     producer.send('raw_data', value=data)
-    print(f"تم الإرسال -> {data['sensor_id']} | PM2.5: {data['measurements']['pm2_5']}")
+    print(f"Mesure envoyee -> {data['sensor_id']} | PM2.5: {data['measurements']['pm2_5']}")
     time.sleep(2)

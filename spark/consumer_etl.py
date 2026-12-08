@@ -18,7 +18,7 @@ conn = psycopg2.connect(
 conn.autocommit = True
 cur = conn.cursor()
 
-# 2. إنشاء جدول القياسات وإضافة عمود التوقع H+1 تلقائياً
+# 2. إنشاء جدول القياسات وإضافة عمود Prevision H+1 تلقائياً
 cur.execute("""
 CREATE TABLE IF NOT EXISTS air_quality_measurements (
     id SERIAL PRIMARY KEY,
@@ -61,13 +61,13 @@ def load_model():
                 run_id = runs[0].info.run_id
                 local_path = client.download_artifacts(run_id, "model/best_forecast_model.pkl")
                 forecast_model = joblib.load(local_path)
-                print(f"✅ تم تحميل موديل التوقع من MLflow (Run: {run_id[:8]})!")
+                print(f"Modele de prevision charge depuis MLflow (run : {run_id[:8]}).")
     except Exception as e:
         forecast_model = None
 
 load_model()
 if forecast_model is None:
-    print("⚠️ الموديل مازال ما تسجلش فـ MLflow. غايتسجل None مؤقتاً حتى تشغل train.py.")
+    print("Modele indisponible dans MLflow. Les previsions restent vides.")
 
 def predict_hour(sensor_id, timestamp):
     # Les timestamps PostgreSQL sont stockés sans fuseau, en UTC.
@@ -115,7 +115,7 @@ producer = KafkaProducer(
     value_serializer=lambda v: json.dumps(v).encode('utf-8')
 )
 
-print("المستقبل (Consumer ETL) قيد التشغيل وينتظر البيانات...")
+print("Consumer ETL pret. En attente de mesures Kafka...")
 
 for message in consumer:
     record = message.value
@@ -157,6 +157,6 @@ for message in consumer:
     producer.send('processed_data', value=record)
     if is_anomaly:
         producer.send('anomalies', value=record)
-        print(f"[تنبيه شذوذ] {sensor_id} -> PM2.5={pm2_5} | التوقع H+1={predicted_h1}")
+        print(f"[ALERTE ANOMALIE] {sensor_id} -> PM2.5={pm2_5} | Prevision H+1={predicted_h1}")
     else:
-        print(f"[تم الحفظ] {sensor_id} -> PM2.5={pm2_5} | التوقع H+1={predicted_h1}")
+        print(f"[MESURE ENREGISTREE] {sensor_id} -> PM2.5={pm2_5} | Prevision H+1={predicted_h1}")
