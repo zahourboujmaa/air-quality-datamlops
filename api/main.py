@@ -1,4 +1,5 @@
 import os
+from contextlib import asynccontextmanager, closing
 import sys
 import subprocess
 from typing import Optional
@@ -13,12 +14,6 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
-app = FastAPI(
-    title="Air Quality MLOps API",
-    description="API de consultation des mesures, anomalies et prévisions PM2.5 (H+1)",
-    version="1.0.0",
-)
-
 DB_CONFIG = {
     "host": os.getenv("POSTGRES_HOST", "localhost"),
     "port": int(os.getenv("POSTGRES_PORT", "5432")),
@@ -31,6 +26,24 @@ DB_CONFIG = {
 def get_db_connection():
     return psycopg2.connect(**DB_CONFIG, cursor_factory=RealDictCursor)
 
+
+@asynccontextmanager
+async def lifespan(app):
+    with closing(get_db_connection()) as conn, conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "ALTER TABLE IF EXISTS air_quality_measurements "
+                "ADD COLUMN IF NOT EXISTS predicted_pm25_h1 DOUBLE PRECISION"
+            )
+    yield
+
+
+app = FastAPI(
+    title="Air Quality MLOps API",
+    description="API de consultation des mesures, anomalies et prévisions PM2.5 (H+1)",
+    version="1.0.0",
+    lifespan=lifespan,
+)
 
 @app.get("/")
 def root():

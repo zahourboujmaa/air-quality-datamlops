@@ -1,76 +1,68 @@
 import os
-import sys
 import pandas as pd
-from sqlalchemy import create_engine
+import psycopg2
 
-# تثبيت ترميز UTF-8 لتفادي أخطاء الطباعة في Windows
-os.environ["PYTHONUTF8"] = "1"
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8")
-if hasattr(sys.stderr, "reconfigure"):
-    sys.stderr.reconfigure(encoding="utf-8")
-
-DB_USER = os.getenv("POSTGRES_USER", "admin")
-DB_PASS = os.getenv("POSTGRES_PASSWORD", "adminpassword")
-DB_HOST = os.getenv("POSTGRES_HOST", "localhost")
-DB_PORT = os.getenv("POSTGRES_PORT", "5432")
-DB_NAME = os.getenv("POSTGRES_DB", "air_quality_db")
-
-DATABASE_URL = f"postgresql+psycopg2://{DB_USER}:{DB_PASS}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
-
-
-def create_features(df: pd.DataFrame) -> pd.DataFrame:
-    df = df.copy()
-    df["timestamp"] = pd.to_datetime(df["timestamp"])
-    # تجميع القياسات حسب الدقيقة (بدلاً من الساعة)
-    df["timestamp"] = df["timestamp"].dt.floor("min")
-
-    df = (
-        df.groupby(["sensor_id", "timestamp"], as_index=False)
-        .agg({"pm2_5": "mean", "pm10": "mean"})
-        .sort_values(["sensor_id", "timestamp"])
+def load_from_postgres():
+    conn = psycopg2.connect(
+        host=os.getenv("POSTGRES_HOST", "localhost"),
+        database=os.getenv("POSTGRES_DB", "air_quality_db"),
+        user=os.getenv("POSTGRES_USER", "admin"),
+        password=os.getenv("POSTGRES_PASSWORD", "adminpassword"),
+        port=os.getenv("POSTGRES_PORT", "5432")
     )
-
-    # إنشاء المتغيرات الزمنية (Lag features) والهدف (الخطوة الزمنية المقبلة)
-    df["pm2_5_lag1"] = df.groupby("sensor_id")["pm2_5"].shift(1)
-    df["pm2_5_lag2"] = df.groupby("sensor_id")["pm2_5"].shift(2)
-    df["pm10_lag1"] = df.groupby("sensor_id")["pm10"].shift(1)
-    df["target_pm25_next"] = df.groupby("sensor_id")["pm2_5"].shift(-1)
-
-    df = df.dropna().reset_index(drop=True)
-    return df
-
-
-def build_dataset(csv_path: str = "data/air_quality_fallback.csv") -> pd.DataFrame:
+    query = """
+        SELECT sensor_id, timestamp, pm2_5, pm10
+        FROM air_quality_measurements
+        WHERE timestamp < date_trunc('hour', CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
+        ORDER BY timestamp ASC;
+    """
     try:
-        engine = create_engine(DATABASE_URL)
-        query = """
-            SELECT sensor_id, timestamp, pm2_5, pm10
-            FROM air_quality_measurements
-            ORDER BY timestamp ASC;
-        """
-        df_pg = pd.read_sql(query, engine)
-        dataset_pg = create_features(df_pg)
+        with conn.cursor() as cursor:
+            cursor.execute(query)
+            return pd.DataFrame(cursor.fetchall(), columns=[col.name for col in cursor.description])
+    finally:
+        conn.close()
 
-        # اشتراط 15 دقيقة مختلفة على الأقل للتدريب من قاعدة البيانات
-        if dataset_pg["timestamp"].nunique() < 15:
-            raise ValueError(
-                f"Seulement {dataset_pg['timestamp'].nunique()} minute(s) disponible(s) dans PostgreSQL (15 requises)"
-            )
+def prepare_features(mesures):
+    mesures = mesures.copy()
+    mesures["timestamp"] = pd.to_datetime(mesures["timestamp"], utc=True, format="mixed")
+    mesures["timestamp"] = mesures["timestamp"].dt.floor("h")
+    mesures = mesures.groupby(["sensor_id", "timestamp"], as_index=False)[["pm2_5", "pm10"]].mean()
 
-        print(f"Dataset construit depuis PostgreSQL : {len(dataset_pg)} lignes ({dataset_pg['timestamp'].nunique()} minutes).")
+    une_heure = pd.Timedelta(hours=1)
+
+    cibles = mesures[["sensor_id", "timestamp", "pm2_5"]].rename(columns={
+        "timestamp": "timestamp_h1",
+        "pm2_5": "pm2_5_h1",
+    })
+
+    precedentes = mesures[["sensor_id", "timestamp", "pm2_5", "pm10"]].rename(
+        columns={"pm2_5": "pm2_5_lag1", "pm10": "pm10_lag1"}
+    )
+    precedentes["timestamp"] = precedentes["timestamp"] + une_heure
+
+    mesures["timestamp_h1"] = mesures["timestamp"] + une_heure
+    dataset = mesures.merge(precedentes, on=["sensor_id", "timestamp"], validate="one_to_one")
+    dataset = dataset.merge(cibles, on=["sensor_id", "timestamp_h1"], validate="one_to_one")
+
+    return dataset.sort_values(["timestamp", "sensor_id"]).reset_index(drop=True)
+
+def build_dataset(csv_path="historique_simule.csv"):
+    try:
+        mesures_pg = load_from_postgres()
+        dataset_pg = prepare_features(mesures_pg)
+        if dataset_pg["timestamp"].nunique() < 10:
+            raise ValueError(f"Seulement {dataset_pg['timestamp'].nunique()} heure(s) disponible(s) dans PostgreSQL (10 requises)")
+        print(f"Dataset construit depuis PostgreSQL : {len(dataset_pg)} lignes.")
         return dataset_pg
-
     except Exception as e:
         print(f"[INFO] {e} -> Bascule vers le fichier CSV de secours : {csv_path}")
-        if not os.path.exists(csv_path):
-            raise FileNotFoundError(f"Fichier CSV introuvable : {csv_path}")
-        df_csv = pd.read_csv(csv_path)
-        dataset_csv = create_features(df_csv)
-        print(f"Dataset construit depuis CSV : {len(dataset_csv)} lignes.")
-        return dataset_csv
+        mesures_csv = pd.read_csv(csv_path)
+        return prepare_features(mesures_csv)
 
 
 if __name__ == "__main__":
-    data = build_dataset()
-    print(data.head())
+    dataset = build_dataset("historique_simule.csv")
+    print("Nombre de lignes pretes :", len(dataset))
+    colonnes = ["sensor_id", "timestamp", "pm2_5_lag1", "pm2_5", "pm2_5_h1"]
+    print(dataset[colonnes].head().to_string(index=False))
