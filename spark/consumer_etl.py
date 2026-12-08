@@ -1,8 +1,13 @@
 import json
+import os
+import joblib
+import pandas as pd
 import psycopg2
+import mlflow
+from mlflow.tracking import MlflowClient
 from kafka import KafkaConsumer, KafkaProducer
 
-# الاتصال بقاعدة بيانات PostgreSQL
+# 1. الاتصال بقاعدة بيانات PostgreSQL
 conn = psycopg2.connect(
     host="localhost",
     database="air_quality_db",
@@ -13,7 +18,7 @@ conn = psycopg2.connect(
 conn.autocommit = True
 cur = conn.cursor()
 
-# إنشاء جدول القياسات تلقائياً
+# 2. إنشاء جدول القياسات وإضافة عمود التوقع H+1 تلقائياً
 cur.execute("""
 CREATE TABLE IF NOT EXISTS air_quality_measurements (
     id SERIAL PRIMARY KEY,
@@ -27,9 +32,46 @@ CREATE TABLE IF NOT EXISTS air_quality_measurements (
     o3 FLOAT,
     temperature FLOAT,
     humidity INT,
-    is_anomaly BOOLEAN
+    is_anomaly BOOLEAN,
+    predicted_pm25_h1 FLOAT
 );
 """)
+cur.execute("""
+ALTER TABLE air_quality_measurements 
+ADD COLUMN IF NOT EXISTS predicted_pm25_h1 FLOAT;
+""")
+
+# 3. تحميل آخر موديل توقع (H+1) من MLflow
+mlflow.set_tracking_uri("http://localhost:5000")
+forecast_model = None
+
+def load_model():
+    global forecast_model
+    try:
+        client = MlflowClient()
+        exp = client.get_experiment_by_name("Air_Quality_Forecasting")
+        if exp:
+            runs = client.search_runs(
+                experiment_ids=[exp.experiment_id],
+                filter_string="status = 'FINISHED'",
+                order_by=["start_time DESC"],
+                max_results=1
+            )
+            if runs:
+                run_id = runs[0].info.run_id
+                local_path = client.download_artifacts(run_id, "model/best_forecast_model.pkl")
+                forecast_model = joblib.load(local_path)
+                print(f"✅ تم تحميل موديل التوقع من MLflow (Run: {run_id[:8]})!")
+    except Exception as e:
+        forecast_model = None
+
+load_model()
+if forecast_model is None:
+    print("⚠️ الموديل مازال ما تسجلش فـ MLflow. غايتسجل None مؤقتاً حتى تشغل train.py.")
+
+# ذاكرة مؤقتة لحفظ آخر قياس (lag1) لكل حساس
+historique_precedent = {}
+msg_count = 0
 
 consumer = KafkaConsumer(
     'raw_data',
@@ -47,31 +89,53 @@ print("المستقبل (Consumer ETL) قيد التشغيل وينتظر الب
 
 for message in consumer:
     record = message.value
-    m = record.get("measurements", {})
-    pm2_5 = m.get("pm2_5", 0)
-    pm10 = m.get("pm10", 0)
+    msg_count += 1
 
-    # التحقق من صحة البيانات واكتشاف الشذوذ
+    if forecast_model is None and msg_count % 20 == 0:
+        load_model()
+
+    sensor_id = record["sensor_id"]
+    m = record.get("measurements", {})
+    pm2_5 = float(m.get("pm2_5", 0))
+    pm10 = float(m.get("pm10", 0))
+
     if pm2_5 < 0 or pm10 < 0:
         continue
 
     is_anomaly = bool(pm2_5 > 75.0 or pm10 > 150.0)
+    predicted_h1 = None
 
-    # تخزين البيانات في PostgreSQL
+    # حساب توقع PM2.5 بعد ساعة (H+1)
+    if forecast_model is not None and sensor_id in historique_precedent:
+        prev = historique_precedent[sensor_id]
+        features = pd.DataFrame([{
+            "pm2_5": pm2_5,
+            "pm10": pm10,
+            "pm2_5_lag1": prev["pm2_5"],
+            "pm10_lag1": prev["pm10"]
+        }])
+        try:
+            predicted_h1 = round(float(forecast_model.predict(features)[0]), 2)
+        except Exception:
+            predicted_h1 = None
+
+    historique_precedent[sensor_id] = {"pm2_5": pm2_5, "pm10": pm10}
+    record["predicted_pm25_h1"] = predicted_h1
+
     cur.execute("""
         INSERT INTO air_quality_measurements 
-        (sensor_id, timestamp, lat, lon, pm2_5, pm10, no2, o3, temperature, humidity, is_anomaly)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        (sensor_id, timestamp, lat, lon, pm2_5, pm10, no2, o3, temperature, humidity, is_anomaly, predicted_pm25_h1)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """, (
-        record["sensor_id"], record["timestamp"],
+        sensor_id, record["timestamp"],
         record["location"]["lat"], record["location"]["lon"],
-        pm2_5, pm10, m["no2"], m["o3"], m["temperature"], m["humidity"], is_anomaly
+        pm2_5, pm10, m["no2"], m["o3"], m["temperature"], m["humidity"],
+        is_anomaly, predicted_h1
     ))
 
-    # إعادة التوجيه إلى القنوات المناسبة
     producer.send('processed_data', value=record)
     if is_anomaly:
         producer.send('anomalies', value=record)
-        print(f"[تنبيه شذوذ] {record['sensor_id']} -> PM2.5={pm2_5}")
+        print(f"[تنبيه شذوذ] {sensor_id} -> PM2.5={pm2_5} | التوقع H+1={predicted_h1}")
     else:
-        print(f"[تم الحفظ] {record['sensor_id']} -> PM2.5={pm2_5}")
+        print(f"[تم الحفظ] {sensor_id} -> PM2.5={pm2_5} | التوقع H+1={predicted_h1}")
