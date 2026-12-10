@@ -48,6 +48,21 @@ services:
     volumes:
       - mlflow_data:/mlruns
 
+  # 5. Jenkins (للدمج المستمر CI وتشغيل الاختبارات الآلية)
+  jenkins:
+    image: jenkins/jenkins:lts
+    container_name: jenkins_air
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    environment:
+      JAVA_OPTS: "-Djava.net.preferIPv4Stack=true"
+    ports:
+      - "8081:8080"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+
 volumes:
   postgres_data:
   mlflow_data:
+  jenkins_home:
