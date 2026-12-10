@@ -1,11 +1,14 @@
+import math
 import os
 from contextlib import asynccontextmanager, closing
 import sys
 import subprocess
+from tempfile import TemporaryDirectory
 from typing import Optional
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
 
 # Force UTF-8 encoding on Windows to prevent UnicodeEncodeError during /retrain
 os.environ["PYTHONUTF8"] = "1"
@@ -53,6 +56,7 @@ def root():
         "endpoints": [
             "/measurements",
             "/predictions/latest",
+            "/predict",
             "/anomalies",
             "/retrain",
         ],
@@ -143,6 +147,52 @@ def get_anomalies(limit: int = Query(20, ge=1, le=200)):
         return {"count": len(rows), "anomalies": rows}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Erreur lors de la récupération des anomalies: {str(e)}")
+
+
+class ForecastInput(BaseModel):
+    pm2_5: float = Field(ge=0, allow_inf_nan=False)
+    pm10: float = Field(ge=0, allow_inf_nan=False)
+    pm2_5_lag1: float = Field(ge=0, allow_inf_nan=False)
+    pm10_lag1: float = Field(ge=0, allow_inf_nan=False)
+
+
+@app.post("/predict")
+def predict_forecast(measurements: ForecastInput):
+    import joblib
+    import mlflow
+    import pandas as pd
+    from mlflow.tracking import MlflowClient
+
+    model_name = os.getenv("MLFLOW_MODEL_NAME", "pm25-h1")
+    mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000"))
+    client = MlflowClient()
+
+    try:
+        version = client.get_model_version_by_alias(model_name, "champion")
+        if version.status != "READY":
+            raise ValueError("La version active du modèle n'est pas prête.")
+        with TemporaryDirectory() as directory:
+            artifact = client.download_artifacts(
+                version.run_id, "model/best_forecast_model.pkl", dst_path=directory
+            )
+            model = joblib.load(artifact)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Modèle actif indisponible.") from exc
+
+    features = pd.DataFrame([{
+        "pm2_5": measurements.pm2_5,
+        "pm10": measurements.pm10,
+        "pm2_5_lag1": measurements.pm2_5_lag1,
+        "pm10_lag1": measurements.pm10_lag1,
+    }])
+    prediction = float(model.predict(features)[0])
+    if not math.isfinite(prediction):
+        raise HTTPException(status_code=500, detail="Prévision PM2.5 invalide.")
+    return {
+        "predicted_pm25_h1": prediction,
+        "model_name": version.name,
+        "model_version": version.version,
+    }
 
 
 @app.post("/retrain")
