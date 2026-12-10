@@ -1,6 +1,10 @@
+import hashlib
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import joblib
 import mlflow
+from pandas.util import hash_pandas_object
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error
@@ -63,30 +67,47 @@ def main():
     print(f"MAE de la methode selectionnee sur le test : {mae_test:.3f} ug/m3")
     print(f"MAE de la persistance sur le test : {mae_reference:.3f} ug/m3")
 
-    # تسجيل النتائج والموديل الفائز في MLflow (متوافق مع جميع إصدارات السيرفر)
-    mlflow_uri = os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
-    mlflow.set_tracking_uri(mlflow_uri)
+    mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000"))
     mlflow.set_experiment("Air_Quality_Forecasting")
 
-    meilleur_ml = min(modeles.keys(), key=lambda k: scores[k])
-    model_file = "best_forecast_model.pkl"
-    joblib.dump(modeles[meilleur_ml], model_file)
+    candidat = min(modeles, key=scores.get)
+    mae_candidat_test = mean_absolute_error(
+        test[CIBLE], modeles[candidat].predict(test[VARIABLES])
+    )
+    empreinte = hashlib.sha256(
+        hash_pandas_object(dataset, index=False).to_numpy().tobytes()
+    ).hexdigest()
 
-    with mlflow.start_run(run_name=f"Train_{meilleur_ml}"):
-        mlflow.log_param("horizon_hours", 1)
-        mlflow.log_param("selected_method", selection)
-        mlflow.log_param("registered_ml_model", meilleur_ml)
-        mlflow.log_metric("mae_test", mae_test)
-        mlflow.log_metric("mae_reference_persistance", mae_reference)
+    with mlflow.start_run(run_name=f"Train_{candidat}") as run:
+        mlflow.log_params({
+            "horizon_hours": 1,
+            "selected_method": selection,
+            "registered_ml_model": candidat,
+            "dataset_source": f"postgresql:{os.getenv('POSTGRES_DB', 'air_quality_db')}/air_quality_measurements",
+            "dataset_sha256": empreinte,
+            "dataset_rows": len(dataset),
+        })
+        mlflow.log_metrics({
+            "mae_test": mae_candidat_test,
+            "mae_validation_candidate": scores[candidat],
+            "mae_test_selected_method": mae_test,
+            "mae_reference_persistance": mae_reference,
+        })
         for nom, score in scores.items():
             clean_name = nom.lower().replace(" ", "_")
             mlflow.log_metric(f"val_mae_{clean_name}", score)
 
-        mlflow.log_artifact(model_file, artifact_path="model")
-        print(f"\nModele ({meilleur_ml}) sauvegarde dans les artefacts MLflow.")
+        with TemporaryDirectory() as dossier:
+            fichier = Path(dossier) / "best_forecast_model.pkl"
+            joblib.dump(modeles[candidat], fichier)
+            mlflow.log_artifact(str(fichier), artifact_path="model")
 
-    if os.path.exists(model_file):
-        os.remove(model_file)
+    nom_registre = os.getenv("MLFLOW_MODEL_NAME", "pm25-h1")
+    version = mlflow.register_model(
+        f"runs:/{run.info.run_id}/model/best_forecast_model.pkl",
+        nom_registre,
+    )
+    print(f"Modele enregistre : {version.name}, version {version.version}.")
 
 
 if __name__ == "__main__":
