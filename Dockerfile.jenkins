@@ -1,0 +1,24 @@
+
+FROM jenkins/jenkins:lts
+
+USER root
+
+# تثبيت Python 3 و Docker CLI و curl
+RUN apt-get update && apt-get install -y \
+    python3 \
+    python3-pip \
+    docker.io \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# تثبيت إضافة Docker Compose v2
+RUN mkdir -p /usr/local/lib/docker/cli-plugins && \
+    curl -SL https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64 \
+    -o /usr/local/lib/docker/cli-plugins/docker-compose && \
+    chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+
+# نسخ وتثبيت مكتبات المشروع من requirements.txt
+COPY requirements.txt /tmp/requirements.txt
+RUN pip3 install --break-system-packages -r /tmp/requirements.txt
+
+USER jenkins

@@ -50,7 +50,9 @@ services:
 
   # 5. Jenkins (للدمج المستمر CI وتشغيل الاختبارات الآلية)
   jenkins:
-    image: jenkins/jenkins:lts
+    build:
+      context: .
+      dockerfile: Dockerfile.jenkins
     container_name: jenkins_air
     dns:
       - 8.8.8.8
