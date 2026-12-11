@@ -1,6 +1,6 @@
 # 🌍 Air Quality Data & MLOps Pipeline
 
-Plateforme complète d'ingestion en temps réel, de détection d'anomalies et de prévision de la qualité de l'air (**PM2.5 à H+1**) basée sur **Apache Kafka, PostgreSQL, MLflow, FastAPI et Jenkins**.
+Plateforme complète d'ingestion en temps réel, de détection d'anomalies et de prévision de la qualité de l'air (**PM2.5 à H+1**) basée sur **Apache Kafka, PostgreSQL, MLflow, FastAPI, Streamlit et Jenkins**.
 
 ---
 
@@ -8,17 +8,21 @@ Plateforme complète d'ingestion en temps réel, de détection d'anomalies et de
 
 Le système suit une architecture orientée événements (Event-Driven) couplée à un cycle de vie MLOps complet :
 
-1. **Ingestion Temps Réel (`producer/producer.py`)** : Simule des capteurs IoT environnementaux et publie les mesures (PM2.5, PM10, NO2, O3, Température, Humidité, GPS) vers le topic Kafka `raw_data`.
+1. **Ingestion Temps Réel (`producer/producer.py`)** : Simule des capteurs IoT environnementaux (`CAP_001`, `CAP_002`, `CAP_003`) et publie les mesures (PM2.5, PM10, NO2, O3, Température, Humidité, GPS) vers le topic Kafka `raw_data`.
 2. **Traitement ETL & Inférence (`spark/consumer_etl.py`)** :
    - Consomme les messages depuis `raw_data` et filtre les valeurs aberrantes.
    - Détecte automatiquement les pics de pollution (`is_anomaly` si `PM2.5 > 75.0` ou `PM10 > 150.0`).
    - Charge dynamiquement le dernier modèle de prévision depuis **MLflow** pour prédire le niveau de **PM2.5 à H+1** (`predicted_pm25_h1`) en utilisant l'historique récent du capteur (`lag1`).
    - Stocke les données enrichies dans **PostgreSQL** (`air_quality_measurements`) et route les flux vers les topics `processed_data` et `anomalies`.
-3. **Entraînement & Tracking MLOps (`mlflow_app/`)** :
-   - `prepare_dataset.py` : Extrait les mesures depuis PostgreSQL et construit les variables horaires et la cible H+1 par capteur. L'entraînement demande au moins dix heures exploitables après préparation.
-   - `train.py` : Évalue et compare trois approches (*Persistance*, *Régression Linéaire*, *Random Forest*) via la métrique **MAE**, puis enregistre le meilleur modèle dans **MLflow**.
-4. **API REST (`api/main.py`)** : Expose les mesures, les dernières prévisions par capteur, les alertes d'anomalies et permet de déclencher le réentraînement du modèle à la demande via **FastAPI**.
-5. **Intégration Continue (`Jenkins`)** : Automatise l'exécution des tests unitaires et la validation de l'infrastructure Docker à chaque mise à jour de la branche `main`.
+3. **Orchestration & Qualité (`airflow/`)** :
+   - DAG quotidien d'agrégation et de suivi des métriques (`air_quality_daily_aggregation.py`).
+   - DAG de validation et d'approbation automatique des modèles avant mise en production (`air_quality_model_approval.py`).
+4. **Entraînement & Tracking MLOps (`mlflow_app/`)** :
+   - `prepare_dataset.py` : Extrait les mesures depuis PostgreSQL et construit les variables horaires et la cible H+1 par capteur (nécessite au moins 10 heures exploitables).
+   - `train.py` : Évalue et compare trois approches (*Persistance*, *Régression Linéaire*, *Random Forest*) via la métrique **MAE**, puis enregistre le meilleur modèle dans le **MLflow Model Registry** (`pm25-h1`).
+5. **API REST (`api/main.py`)** : Expose les mesures, les dernières prévisions par capteur, les alertes d'anomalies et permet de déclencher le réentraînement du modèle à la demande (`POST /retrain`) via **FastAPI**.
+6. **Visualisation & Gouvernance (`dashboard/app.py`)** : Interface **Streamlit** multi-pages permettant le suivi en temps réel, l'analyse historique, la détection d'anomalies, les prévisions H+1 et le contrôle de la qualité des données (complétude, doublons, incohérences).
+7. **Intégration Continue (`Jenkins`)** : Automatise l'exécution des tests unitaires et la validation de l'infrastructure Docker à chaque mise à jour de la branche `main`.
 
 ---
 
@@ -29,12 +33,13 @@ air-quality-datamlops/
 ├── airflow/                 # Orchestration et DAGs de réentraînement planifié
 ├── api/
 │   └── main.py              # Service REST FastAPI (mesures, prévisions, anomalies, retrain)
-├── dashboard/               # Interface de visualisation des données (Streamlit)
+├── dashboard/
+│   └── app.py               # Interface de visualisation et gouvernance (Streamlit)
 ├── mlflow_app/
-│   ├── prepare_dataset.py   # Construction du dataset supervisé (PostgreSQL / CSV)
+│   ├── prepare_dataset.py   # Construction du dataset supervisé (PostgreSQL)
 │   └── train.py             # Entraînement, sélection de modèle et logging MLflow
 ├── producer/
-│   └── producer.py          # Producteur Kafka des données de capteurs
+│   └── producer.py          # Producteur Kafka des données de capteurs IoT
 ├── spark/
 │   └── consumer_etl.py      # Consommateur ETL, inférence MLflow et stockage PostgreSQL
 ├── tests/                   # Suite de tests unitaires automatisés (unittest)
@@ -46,18 +51,58 @@ air-quality-datamlops/
 
 ---
 
+## 🚀 Installation & Guide d'Exécution
+
+### 1. Environnement Python et Infrastructure Docker
+```bash
+git clone [https://github.com/zahourboujmaa/air-quality-datamlops.git](https://github.com/zahourboujmaa/air-quality-datamlops.git)
+cd air-quality-datamlops
+python -m venv .venv
+source .venv/Scripts/activate   # Windows (Git Bash)
+pip install -r requirements.txt
+docker compose up -d
+```
+
+### 2. Entraînement du Modèle (MLflow)
+```bash
+python mlflow_app/prepare_dataset.py
+python mlflow_app/train.py
+```
+
+### 3. Lancement des Services (4 terminaux séparés)
+- **Consumer ETL :** `python spark/consumer_etl.py`
+- **Producer IoT :** `python producer/producer.py`
+- **API FastAPI :** `uvicorn api.main:app --reload --port 8000`
+- **Dashboard Streamlit :** `streamlit run dashboard/app.py`
+
+### 4. Interfaces Web
+- **Dashboard Streamlit :** `http://localhost:8501`
+- **Documentation API (Swagger) :** `http://localhost:8000/docs`
+- **MLflow UI :** `http://localhost:5000`
+- **Jenkins CI/CD :** `http://localhost:8081`
+
+---
+
 ## 🔄 CI/CD & Workflow Git (Jenkins)
 
 Ce projet intègre un pipeline d'Intégration Continue avec **Jenkins** exécuté dans Docker (`Dockerfile.jenkins`), couplé à une règle de protection de branche sur GitHub (`Protect main`).
 
 ### 1. Pipeline CI Automatisé
-* **Environnement Persistant (`Dockerfile.jenkins`)** : Construit une image Jenkins préconfigurée avec Python 3, les dépendances du projet (`requirements.txt`), Docker CLI et Docker Compose v2.
-* **Déclenchement Automatique** : Jenkins surveille la branche `main` toutes les 2 minutes (`H/2 * * * *`) via **Poll SCM**.
-* **Étapes du Pipeline (`Jenkinsfile`)** : À chaque merge sur `main`, Jenkins récupère le code, exécute les tests unitaires (`unittest`) et valide la syntaxe du fichier `docker-compose.yml`.
-* **Accès à l'interface** : Une fois les conteneurs démarrés (`docker compose up -d --build`), Jenkins est accessible sur `http://localhost:8081`.
+- **Environnement Persistant (`Dockerfile.jenkins`)** : Construit une image Jenkins préconfigurée avec Python 3, les dépendances du projet (`requirements.txt`), Docker CLI et Docker Compose v2.
+- **Déclenchement Automatique** : Jenkins surveille la branche `main` toutes les 2 minutes (`H/2 * * * *`) via **Poll SCM**.
+- **Étapes du Pipeline (`Jenkinsfile`)** : À chaque merge sur `main`, Jenkins récupère le code, exécute les tests unitaires (`unittest`) et valide la syntaxe du fichier `docker-compose.yml`.
 
 ### 2. Règles de Contribution Git (Protection de `main`)
-Les push directs sur `main` sont bloqués. Tous les membres de l'équipe doivent suivre ce workflow :
+Les push directs sur `main` sont bloqués. Tous les membres de l'équipe suivent ce workflow :
 1. Créer une branche dédiée : `git checkout -b feature/nom-de-la-fonctionnalite`
 2. Commiter et pousser les modifications : `git push origin feature/nom-de-la-fonctionnalite`
 3. Ouvrir une **Pull Request (PR)** vers `main` sur GitHub et attendre la revue et l'approbation du mainteneur avant le merge.
+
+---
+
+## 👥 Équipe du Projet (Master Temps Aménagé — IA Embarquée 2025/2026)
+- **Phase 1 (Ingestion & Streaming ETL) :** Zahour Boujamaa
+- **Phase 2 (Orchestration Airflow & Tests) :** Khabbane Abdeljbar
+- **Phase 3 (MLOps, MLflow & FastAPI) :** Babana Ahmed
+- **Phase 4 (Dashboard Streamlit & Gouvernance) :** Rigati Mohammed
+- **Encadrante :** Prof. Yasmine Laamari
