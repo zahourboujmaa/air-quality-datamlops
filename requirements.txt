@@ -4,4 +4,4 @@ pandas
 scikit-learn
 mlflow
 fastapi
-uvicorn
+uvicornstreamlit
