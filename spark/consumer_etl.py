@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS air_quality_measurements (
 );
 """)
 cur.execute("""
-ALTER TABLE air_quality_measurements 
+ALTER TABLE air_quality_measurements
 ADD COLUMN IF NOT EXISTS predicted_pm25_h1 FLOAT;
 """)
 
@@ -70,25 +70,24 @@ if forecast_model is None:
     print("Modele indisponible dans MLflow. Les previsions restent vides.")
 
 def predict_hour(sensor_id, timestamp):
-    # Les timestamps PostgreSQL sont stockés sans fuseau, en UTC.
-    target_hour = pd.to_datetime(timestamp, utc=True).floor("h").tz_localize(None)
-    previous_hour = target_hour - timedelta(hours=1)
-    lag_hour = previous_hour - timedelta(hours=1)
     cur.execute(
         """
-        SELECT date_trunc('hour', timestamp), AVG(pm2_5), AVG(pm10)
+        SELECT pm2_5, pm10
         FROM air_quality_measurements
-        WHERE sensor_id = %s AND timestamp >= %s AND timestamp < %s
-        GROUP BY 1
-        ORDER BY 1;
+        WHERE sensor_id = %s
+          AND pm2_5 IS NOT NULL
+          AND pm10 IS NOT NULL
+        ORDER BY timestamp DESC, id DESC
+        LIMIT 2
         """,
-        (sensor_id, lag_hour.to_pydatetime(), target_hour.to_pydatetime()),
+        (sensor_id,),
     )
     rows = cur.fetchall()
-    if len(rows) != 2:
+    if len(rows) < 2:
         return None
-    _, pm25_lag, pm10_lag = rows[0]
-    _, pm25, pm10 = rows[1]
+
+    pm25, pm10 = rows[0]
+    pm25_lag, pm10_lag = rows[1]
     if None in (pm25_lag, pm10_lag, pm25, pm10):
         return None
 
@@ -106,8 +105,10 @@ msg_count = 0
 consumer = KafkaConsumer(
     'raw_data',
     bootstrap_servers=['localhost:9092'],
-    auto_offset_reset='latest',
-    value_deserializer=lambda m: json.loads(m.decode('utf-8'))
+    auto_offset_reset='earliest',
+    enable_auto_commit=True,
+    group_id='air_quality_etl_group',
+    value_deserializer=lambda x: json.loads(x.decode('utf-8'))
 )
 
 producer = KafkaProducer(
@@ -144,7 +145,7 @@ for message in consumer:
     record["predicted_pm25_h1"] = predicted_h1
 
     cur.execute("""
-        INSERT INTO air_quality_measurements 
+        INSERT INTO air_quality_measurements
         (sensor_id, timestamp, lat, lon, pm2_5, pm10, no2, o3, temperature, humidity, is_anomaly, predicted_pm25_h1)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """, (
