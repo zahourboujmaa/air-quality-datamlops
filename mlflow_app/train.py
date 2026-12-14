@@ -11,7 +11,16 @@ from sklearn.metrics import mean_absolute_error
 
 from prepare_dataset import build_dataset
 
-VARIABLES = ["pm2_5", "pm10", "pm2_5_lag1", "pm10_lag1"]
+VARIABLES = [
+    "pm2_5",
+    "pm10",
+    "pm2_5_lag1",
+    "pm10_lag1",
+    "pm2_5_diff1",
+    "pm10_diff1",
+    "hour",
+    "dayofweek",
+]
 CIBLE = "pm2_5_h1"
 
 
