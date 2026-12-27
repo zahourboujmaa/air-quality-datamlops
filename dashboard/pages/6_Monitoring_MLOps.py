@@ -12,7 +12,7 @@ import streamlit as st
 
 from api_client import API_BASE_URL
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from kan24_metrics import dag_stats
+from kan24_metrics import dag_stats, fetch_dag_runs
 
 st.set_page_config(page_title="Monitoring MLOps", page_icon="📊", layout="wide")
 st.title("📊 Monitoring ML & DataOps")
@@ -47,22 +47,9 @@ def airflow(days):
     since = now-timedelta(days=days)
     rows = []
     for dag_id in dict.fromkeys(x.strip() for x in ids.split(",") if x.strip()):
-        runs = []
-        offset = 0
         try:
-            while True:
-                response = requests.get(base+"/api/v1/dags/"+quote(dag_id,safe="")+"/dagRuns",
-                    params={"limit":100,"offset":offset,"start_date_gte":since.isoformat(),
-                            "start_date_lte":now.isoformat()}, auth=auth, headers=headers, timeout=5)
-                response.raise_for_status()
-                data = response.json()
-                page = data["dag_runs"]
-                runs.extend(page)
-                offset += len(page)
-                if not page or offset >= data["total_entries"]:
-                    break
-                if offset >= 5000:
-                    raise ValueError("Fenêtre trop grande")
+            runs = fetch_dag_runs(requests.get, base+"/api/v1/dags/"+quote(dag_id,safe="")+"/dagRuns",
+                                  since, now, auth=auth, headers=headers)
             stats = dag_stats(runs,since,now)
             rows.append({"DAG":dag_id,"Exécutions":stats["total"],"Terminées":stats["done"],
                          "Réussies":stats["successful"],"Succès (%)":stats["success_rate"],
