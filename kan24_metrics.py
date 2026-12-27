@@ -104,3 +104,26 @@ def dag_stats(runs, start, end):
                 success_rate=100*successful/len(done) if done else None,
                 mean_duration_s=mean(x["duration_s"] for x in done) if done else None,
                 runs=selected)
+
+def fetch_dag_runs(get, url, since, now, auth=None, headers=None, limit=100, max_runs=5000):
+    """Read the complete requested window using an injectable HTTP client."""
+    runs = []
+    offset = 0
+    while True:
+        response = get(url, params={"limit":limit, "offset":offset,
+                   "start_date_gte":since.isoformat(), "start_date_lte":now.isoformat()},
+                   auth=auth, headers=headers or {}, timeout=5)
+        response.raise_for_status()
+        data = response.json()
+        page = data["dag_runs"]
+        total = int(data["total_entries"])
+        if not isinstance(page, list) or total < 0:
+            raise ValueError("Réponse Airflow invalide")
+        if not page and offset < total:
+            raise ValueError("Pagination Airflow incomplète")
+        runs.extend(page)
+        offset += len(page)
+        if offset >= total:
+            return runs
+        if offset >= max_runs:
+            raise ValueError("Fenêtre trop grande")

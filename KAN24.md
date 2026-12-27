@@ -1,9 +1,19 @@
 # KAN-24 — Monitoring ML et DataOps
 
 ## Installation
-Depuis une branche dédiée, lancer `python installer_KAN24.py`, puis
-`python -m unittest discover -s tests -p test_kan24.py -v`.
-Relancer FastAPI et Streamlit. La page 6 Monitoring MLOps utilise le thème existant.
+Depuis la racine du dépôt sur la branche KAN-24, installer les dépendances
+dans un environnement Python dédié :
+```
+python -m pip install -r requirements.txt
+python -m pip install -r dashboard/requirements.txt
+python -m pip install httpx
+python -m unittest discover -s tests -p "test_kan24*.py" -v
+```
+Les fichiers de monitoring sont déjà versionnés : aucun installateur supplémentaire.
+Relancer uniquement les services absents : `python -m uvicorn api.main:app --port 8000`
+et `python -m streamlit run dashboard/app.py --server.port 8501`.
+Les tests de routes et de pagination utilisent des réponses contrôlées ; ils ne prouvent
+pas l'accès au champion ou à Airflow réel.
 
 ## Sources et définitions
 - PostgreSQL : lecture seule, UTC, snapshot cohérent, aucune migration. Les mesures sont agrégées par capteur et heure en conservant les paires finies et positives ou nulles selon KAN-16.
