@@ -15,7 +15,7 @@ from mlflow.tracking import MlflowClient
 from streamlit_autorefresh import st_autorefresh
 
 from api_client import get_measurements, get_api_status
-from utils import to_dataframe
+from utils import to_dataframe, duplicate_measurement_mask, monitoring_metrics, valid_latencies
 
 
 # ==========================================
@@ -94,7 +94,7 @@ st.caption(
 
 try:
     api_status = get_api_status()
-    df = pd.DataFrame(get_measurements(limit))
+    df = to_dataframe(get_measurements(limit))
 
 except Exception as e:
     st.error(f"Erreur de connexion à l'API : {e}")
@@ -114,29 +114,6 @@ required_columns = [
     "pm10",
     "is_anomaly"
 ]
-
-expected_columns = required_columns + [
-    "predicted_pm25_h1"
-]
-
-for column in expected_columns:
-    if column not in df.columns:
-        df[column] = None
-
-for column in [
-    "pm2_5",
-    "pm10",
-    "predicted_pm25_h1"
-]:
-    df[column] = pd.to_numeric(
-        df[column],
-        errors="coerce"
-    )
-
-df["timestamp"] = pd.to_datetime(
-    df["timestamp"],
-    errors="coerce", utc=True
-)
 
 sensors = sorted(
     df["sensor_id"].dropna().unique().tolist()
@@ -175,10 +152,7 @@ missing_mask = df[
     required_columns
 ].isna().any(axis=1)
 
-duplicate_mask = df.duplicated(
-    subset=["sensor_id", "timestamp"],
-    keep="first"
-)
+duplicate_mask = duplicate_measurement_mask(df)
 
 negative_mask = (
     (df["pm2_5"] < 0)
@@ -484,9 +458,7 @@ for sensor, group in df.groupby("sensor_id"):
     ).mean() * 100
 
     unique = (
-        ~group.duplicated(
-            subset=["sensor_id", "timestamp"]
-        )
+        ~duplicate_measurement_mask(group)
     ).mean() * 100
 
     present = group[
@@ -557,27 +529,29 @@ st.divider()
 # ==========================================
 
 st.subheader("Fraîcheur et latence des données")
-timestamps = pd.to_datetime(df["timestamp"], errors="coerce", utc=True)
-latest_timestamp = timestamps.max()
-now_utc = pd.Timestamp.now(tz="UTC")
-freshness = (now_utc - latest_timestamp).total_seconds() if pd.notna(latest_timestamp) else None
+timestamps = df["timestamp"]
+metrics = monitoring_metrics(df)
+latest_timestamp = metrics["latest"]
+freshness = metrics["freshness_s"]
+latencies = valid_latencies(df)
 
-raw_latency = df.get("latency_ms", pd.Series(index=df.index, dtype=float))
-latencies = pd.to_numeric(raw_latency, errors="coerce")
-latencies = latencies[latencies.notna() & (latencies >= 0) & (latencies < float("inf"))]
+def metric_value(value, fmt, suffix):
+    return format(value, fmt) + suffix if value is not None else "N/D"
 
 c1, c2, c3, c4 = st.columns(4)
-c1.metric("Fraîcheur", f"{freshness:.1f} s" if freshness is not None and freshness >= 0 else "N/D")
-c2.metric("Latence ETL moyenne", f"{latencies.mean():.2f} ms" if len(latencies) else "N/D")
-c3.metric("Latence ETL P95", f"{latencies.quantile(.95):.2f} ms" if len(latencies) else "N/D")
-c4.metric("Couverture latence", f"{100 * len(latencies) / len(df):.1f} %")
-
+c1.metric("Fraîcheur", metric_value(freshness, ".1f", " s") if metrics["freshness_state"] != "future" else "N/D")
+c2.metric("Latence ETL moyenne", metric_value(metrics["mean_ms"], ".2f", " ms"))
+c3.metric("Latence ETL P95", metric_value(metrics["p95_ms"], ".2f", " ms"))
+c4.metric("Couverture latence", metric_value(metrics["coverage_pct"], ".1f", " %"))
+st.caption(f"Latences valides : {metrics['valid_count']} / {metrics['total']} mesures.")
 if pd.notna(latest_timestamp):
     st.caption(f"Dernière mesure : {latest_timestamp} (UTC)")
-if freshness is not None and freshness < 0:
+if metrics["freshness_state"] == "future":
     st.warning("Horodatage futur : vérifier les horloges.")
-elif freshness is not None and freshness > 120:
+elif metrics["freshness_state"] == "stale":
     st.warning("Dernière mesure ancienne de plus de 120 s.")
+elif metrics["freshness_state"] == "unavailable":
+    st.warning("Aucun horodatage valide.")
 
 if len(latencies):
     latency_df = df.loc[latencies.index].copy()
