@@ -97,22 +97,16 @@ def get_sensor_summary(df):
     ).round(2).reset_index()
 
 
+def required_missing(df):
+    """Indique les champs obligatoires manquants pour chaque mesure."""
+    return df[["sensor_id", "timestamp", "pm2_5", "pm10", "is_anomaly"]].isna()
+
+
 def check_data_quality(df):
-    """Controle la qualite des donnees."""
-
+    """Contrôle la qualité des données."""
     total = len(df)
-
-    required_columns = [
-        "sensor_id",
-        "timestamp",
-        "pm2_5",
-        "pm10",
-        "is_anomaly"
-    ]
-
-    missing_values = int(
-        df[required_columns].isna().sum().sum()
-    )
+    missing = required_missing(df)
+    missing_values = int(missing.sum().sum())
 
     duplicates = int(
         duplicate_measurement_mask(df).sum()
@@ -135,12 +129,13 @@ def check_data_quality(df):
 
     completeness = (
         1 - missing_values /
-        (total * len(required_columns))
+        missing.size
     ) * 100 if total else None
 
     return {
         "total_records": total,
         "missing_values": missing_values,
+        "complete_records_pct": round(100 * (~missing.any(axis=1)).mean(), 2) if total else None,
         "duplicates": duplicates,
         "negative_values": negative_values,
         "inconsistent_values": inconsistent_values,
