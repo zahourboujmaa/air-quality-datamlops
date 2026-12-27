@@ -29,7 +29,8 @@ def valider(**ctx):
                               input=json.dumps(demande, default=str), text=True, cwd=racine,
                               stdout=subprocess.PIPE, timeout=600, check=True)
     rapport = json.loads(resultat.stdout.splitlines()[-1])
-    logging.info("KAN-21 %s", rapport)
+    rapport["run_airflow"] = ctx["run_id"]
+    logging.info("KAN-21 %s", json.dumps(rapport, ensure_ascii=False))
     return rapport
 
 
