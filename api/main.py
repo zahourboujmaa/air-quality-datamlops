@@ -227,3 +227,7 @@ def trigger_retrain():
         raise HTTPException(status_code=500, detail=f"Erreur lors de l'entraînement: {error_msg}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Erreur inattendue: {str(e)}")
+
+# KAN-24 monitoring routes
+from api.monitoring_kan24 import router as kan24_router
+app.include_router(kan24_router)
