@@ -1,3 +1,10 @@
+import os
+from pathlib import Path
+import sys
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from kan16 import predicteur
 import json
 from datetime import timedelta
 import joblib
@@ -7,18 +14,18 @@ import mlflow
 from mlflow.tracking import MlflowClient
 from kafka import KafkaConsumer, KafkaProducer
 
-# 1. الاتصال بقاعدة بيانات PostgreSQL
+# 1. Connexion à PostgreSQL
 conn = psycopg2.connect(
     host="localhost",
     database="air_quality_db",
     user="admin",
-    password="adminpassword",
+    password=os.getenv("POSTGRES_PASSWORD") or os.getenv("PGPASSWORD"),
     port="5432"
 )
 conn.autocommit = True
 cur = conn.cursor()
 
-# 2. إنشاء جدول القياسات وإضافة عمود Prevision H+1 تلقائياً
+# 2. Préparation de la table et de la colonne de prévision à H+1
 cur.execute("""
 CREATE TABLE IF NOT EXISTS air_quality_measurements (
     id SERIAL PRIMARY KEY,
@@ -41,7 +48,7 @@ ALTER TABLE air_quality_measurements
 ADD COLUMN IF NOT EXISTS predicted_pm25_h1 FLOAT;
 """)
 
-# 3. تحميل آخر موديل توقع (H+1) من MLflow
+# 3. Chargement du modèle de prévision à H+1 depuis MLflow
 mlflow.set_tracking_uri("http://localhost:5000")
 forecast_model = None
 
@@ -63,6 +70,7 @@ def load_model():
                 forecast_model = joblib.load(local_path)
                 print(f"Modele de prevision charge depuis MLflow (run : {run_id[:8]}).")
     except Exception as e:
+        print(f"Chargement du modèle impossible ({type(e).__name__}).")
         forecast_model = None
 
 load_model()
@@ -70,34 +78,7 @@ if forecast_model is None:
     print("Modele indisponible dans MLflow. Les previsions restent vides.")
 
 def predict_hour(sensor_id, timestamp):
-    cur.execute(
-        """
-        SELECT pm2_5, pm10
-        FROM air_quality_measurements
-        WHERE sensor_id = %s
-          AND pm2_5 IS NOT NULL
-          AND pm10 IS NOT NULL
-        ORDER BY timestamp DESC, id DESC
-        LIMIT 2
-        """,
-        (sensor_id,),
-    )
-    rows = cur.fetchall()
-    if len(rows) < 2:
-        return None
-
-    pm25, pm10 = rows[0]
-    pm25_lag, pm10_lag = rows[1]
-    if None in (pm25_lag, pm10_lag, pm25, pm10):
-        return None
-
-    features = pd.DataFrame([{
-        "pm2_5": pm25,
-        "pm10": pm10,
-        "pm2_5_lag1": pm25_lag,
-        "pm10_lag1": pm10_lag,
-    }])
-    return round(float(forecast_model.predict(features)[0]), 2)
+    return predicteur(forecast_model)(cur, sensor_id, timestamp)
 
 
 msg_count = 0

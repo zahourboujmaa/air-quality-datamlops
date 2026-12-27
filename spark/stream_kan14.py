@@ -135,6 +135,12 @@ def main():
     logging.basicConfig(level=logging.INFO)
     if "--apply" not in sys.argv:
         raise SystemExit("Lire KAN14.md avant de lancer avec --apply.")
+    prediction = None
+    chemin = os.getenv("KAN16_MODELE_LOCAL")
+    if chemin:
+        import joblib
+        from kan16 import predicteur
+        prediction = predicteur(joblib.load(chemin))
     db = connect()
     setup(db)
     consumer = KafkaConsumer("raw_data", bootstrap_servers=BROKER,
@@ -142,7 +148,7 @@ def main():
     producer = KafkaProducer(bootstrap_servers=BROKER, acks="all")
     try:
         for msg in consumer:
-            result = process(db, producer, msg.value)
+            result = process(db, producer, msg.value, predict=prediction)
             consumer.commit()
             print(msg.partition, msg.offset, result, flush=True)
     finally:
