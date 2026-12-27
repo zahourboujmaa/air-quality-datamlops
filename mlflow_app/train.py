@@ -9,19 +9,12 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error
 
-from prepare_dataset import build_dataset
+if __package__:
+    from .prepare_dataset import build_dataset
+else:
+    from prepare_dataset import build_dataset
 
-VARIABLES = [
-    "pm2_5",
-    "pm10",
-    "pm2_5_lag1",
-    "pm10_lag1",
-    "pm2_5_diff1",
-    "pm10_diff1",
-    "hour",
-    "dayofweek",
-]
-CIBLE = "pm2_5_h1"
+from kan16 import VARIABLES, CIBLE
 
 
 def split_dataset(dataset):
@@ -77,7 +70,8 @@ def main():
     print(f"MAE de la persistance sur le test : {mae_reference:.3f} ug/m3")
 
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000"))
-    mlflow.set_experiment("Air_Quality_Forecasting")
+    simulation = os.getenv("POSTGRES_DB") == "air_quality_kan15_test"
+    mlflow.set_experiment("KAN16_Simulation" if simulation else "Air_Quality_Forecasting")
 
     candidat = min(modeles, key=scores.get)
     mae_candidat_test = mean_absolute_error(
@@ -111,6 +105,9 @@ def main():
             joblib.dump(modeles[candidat], fichier)
             mlflow.log_artifact(str(fichier), artifact_path="model")
 
+    if simulation:
+        print("Simulation terminée sans inscription au registre.")
+        return
     nom_registre = os.getenv("MLFLOW_MODEL_NAME", "pm25-h1")
     version = mlflow.register_model(
         f"runs:/{run.info.run_id}/model/best_forecast_model.pkl",

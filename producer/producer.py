@@ -10,16 +10,16 @@ producer = KafkaProducer(
 )
 
 sensors = [
-    {"id": "CAP_001", "lat": 30.4278, "lon": -9.5981},  # أكادير
-    {"id": "CAP_002", "lat": 33.5731, "lon": -7.5898},  # الدار البيضاء
-    {"id": "CAP_003", "lat": 34.0209, "lon": -6.8416}   # الرباط
+    {"id": "CAP_001", "lat": 30.4278, "lon": -9.5981},  # Agadir
+    {"id": "CAP_002", "lat": 33.5731, "lon": -7.5898},  # Casablanca
+    {"id": "CAP_003", "lat": 34.0209, "lon": -6.8416}   # Rabat
 ]
 
 print("Demarrage du simulateur de capteurs (Ctrl+C pour arreter)...")
 
 while True:
     sensor = random.choice(sensors)
-    # توليد حالة شذوذ (تلوث مرتفع) بنسبة 10%
+    # Simuler un pic de pollution avec une probabilité de 10 %.
     is_spike = random.random() < 0.10
     
     data = {

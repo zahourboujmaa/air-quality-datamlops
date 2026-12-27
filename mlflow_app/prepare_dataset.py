@@ -1,5 +1,10 @@
 import os
+from pathlib import Path
 import sys
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from kan16 import entrainement
 import pandas as pd
 import psycopg2
 
@@ -15,7 +20,7 @@ def load_from_postgres() -> pd.DataFrame:
         host=os.getenv("POSTGRES_HOST", "localhost"),
         database=os.getenv("POSTGRES_DB", "air_quality_db"),
         user=os.getenv("POSTGRES_USER", "admin"),
-        password=os.getenv("POSTGRES_PASSWORD", "adminpassword"),
+        password=os.getenv("POSTGRES_PASSWORD") or os.getenv("PGPASSWORD"),
         port=int(os.getenv("POSTGRES_PORT", "5432")),
     )
     query = """
@@ -35,42 +40,10 @@ def load_from_postgres() -> pd.DataFrame:
         conn.close()
 
 
-def prepare_features(mesures: pd.DataFrame) -> pd.DataFrame:
-    mesures = mesures.copy()
-    mesures["timestamp"] = pd.to_datetime(mesures["timestamp"], utc=True, format="mixed")
-    mesures["timestamp"] = mesures["timestamp"].dt.floor("h")
-    mesures = (
-        mesures.groupby(["sensor_id", "timestamp"], as_index=False)[["pm2_5", "pm10"]]
-        .mean()
-    )
-
-    pas = pd.Timedelta(hours=1)
-
-    cibles = mesures[["sensor_id", "timestamp", "pm2_5"]].rename(
-        columns={
-            "timestamp": "timestamp_h1",
-            "pm2_5": "pm2_5_h1",
-        }
-    )
-
-    precedentes = mesures[["sensor_id", "timestamp", "pm2_5", "pm10"]].rename(
-        columns={
-            "pm2_5": "pm2_5_lag1",
-            "pm10": "pm10_lag1",
-        }
-    )
-    precedentes["timestamp"] = precedentes["timestamp"] + pas
-
-    mesures["timestamp_h1"] = mesures["timestamp"] + pas
-    dataset = mesures.merge(precedentes, on=["sensor_id", "timestamp"], validate="one_to_one")
-    dataset = dataset.merge(cibles, on=["sensor_id", "timestamp_h1"], validate="one_to_one")
-
-    dataset["pm2_5_diff1"] = dataset["pm2_5"] - dataset["pm2_5_lag1"]
-    dataset["pm10_diff1"] = dataset["pm10"] - dataset["pm10_lag1"]
-    dataset["hour"] = dataset["timestamp"].dt.hour
-    dataset["dayofweek"] = dataset["timestamp"].dt.dayofweek
-
-    return dataset.sort_values(["timestamp", "sensor_id"]).reset_index(drop=True)
+def prepare_features(mesures: pd.DataFrame, instant=None) -> pd.DataFrame:
+    colonnes = ["sensor_id", "timestamp", "pm2_5", "pm10"]
+    lignes = mesures[colonnes].itertuples(index=False, name=None)
+    return entrainement(lignes, pd.Timestamp.now(tz="UTC") if instant is None else instant)
 
 
 def build_dataset() -> pd.DataFrame:
