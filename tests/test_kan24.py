@@ -18,6 +18,18 @@ class TestKAN24(unittest.TestCase):
         self.assertEqual(n,2)
         self.assertEqual([r["absolute_error"] for r in rows],[2,1])
         self.assertEqual(rows[0]["observations"],15)
+    def test_cloture_traitement(self):
+        p = dict(sensor_id="A", timestamp=T, timestamp_h1=T, model_name="m",
+                 model_version="1", predicted_pm25_h1=7)
+        dernier = T + H - timedelta(microseconds=1)
+        for instant, attendu in [(T-H, 0), (dernier, 1), (T+H, 0)]:
+            lignes, n = aligned_predictions([dict(p, processing_time=instant)],
+                                            {("A", T): (9, 10, 1)}, T, T+H)
+            self.assertEqual((n, len(lignes)), (attendu, attendu))
+            if n:
+                self.assertEqual(lignes[0]["processed_at"], instant.isoformat())
+                self.assertNotIn("issued_at", lignes[0])
+
     def test_features_gap(self):
         rows=hour_features({("A",T):(10,20,1),("A",T-H):(8,17,1),
                             ("B",T):(9,19,1)},T,T+H)
