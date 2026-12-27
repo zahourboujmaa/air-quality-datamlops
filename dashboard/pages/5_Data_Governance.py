@@ -15,7 +15,7 @@ from mlflow.tracking import MlflowClient
 from streamlit_autorefresh import st_autorefresh
 
 from api_client import get_measurements, get_api_status
-from utils import to_dataframe, duplicate_measurement_mask, monitoring_metrics, valid_latencies
+from utils import required_missing, to_dataframe, duplicate_measurement_mask, monitoring_metrics, valid_latencies
 
 
 # ==========================================
@@ -107,14 +107,6 @@ if df.empty:
 if api_status.get("status") == "online":
     st.success("API connectée — Service opérationnel")
 
-required_columns = [
-    "sensor_id",
-    "timestamp",
-    "pm2_5",
-    "pm10",
-    "is_anomaly"
-]
-
 sensors = sorted(
     df["sensor_id"].dropna().unique().tolist()
 )
@@ -148,9 +140,7 @@ st.caption(
 # CONTROLES DE QUALITE
 # ==========================================
 
-missing_mask = df[
-    required_columns
-].isna().any(axis=1)
+missing_mask = required_missing(df).any(axis=1)
 
 duplicate_mask = duplicate_measurement_mask(df)
 
@@ -236,7 +226,7 @@ c2.metric(
 )
 
 c3.metric(
-    "Complétude",
+    "Mesures complètes",
     f"{completeness:.1f} %"
 )
 
@@ -265,7 +255,7 @@ else:
 
 st.caption(
     "Score interne : moyenne à poids égaux "
-    "de la complétude, de l'unicité, "
+    "du taux de mesures complètes, de l'unicité, "
     "de la validité et de la cohérence."
 )
 
@@ -322,7 +312,7 @@ with left:
 
 quality_df = pd.DataFrame({
     "Dimension": [
-        "Complétude",
+        "Mesures complètes",
         "Unicité",
         "Validité",
         "Cohérence"
@@ -453,8 +443,7 @@ for sensor, group in df.groupby("sensor_id"):
     n = len(group)
 
     complete = (
-        ~group[required_columns]
-        .isna().any(axis=1)
+        ~required_missing(group).any(axis=1)
     ).mean() * 100
 
     unique = (
@@ -483,7 +472,7 @@ for sensor, group in df.groupby("sensor_id"):
     sensor_quality.append({
         "Capteur": sensor,
         "Mesures": n,
-        "Complétude (%)": round(complete, 2),
+        "Mesures complètes (%)": round(complete, 2),
         "Unicité (%)": round(unique, 2),
         "Validité (%)": round(valid, 2),
         "Cohérence (%)": round(coherent, 2),
