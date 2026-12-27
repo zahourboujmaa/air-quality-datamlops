@@ -1,0 +1,60 @@
+pipeline {
+    agent { label 'kan25-wsl' }
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+        timeout(time: 45, unit: 'MINUTES')
+    }
+    stages {
+        stage('Récupération du code') {
+            steps {
+                deleteDir()
+                checkout scm
+                sh 'git rev-parse HEAD'
+            }
+        }
+        stage('Environnement Python 3.12') {
+            steps {
+                script {
+                    env.VENV_CI = sh(script: 'mktemp -d /tmp/kan25-ci.XXXXXXXXXX', returnStdout: true).trim()
+                }
+                sh '''
+                    set -eu
+                    python3.12 -m venv "$VENV_CI"
+                    "$VENV_CI/bin/python" -m pip install -r requirements.txt -r requirements-kan22.txt "pydantic>=2,<3" "pandas>=2,<3" "setuptools<81" joblib
+                    "$VENV_CI/bin/python" -m pip check
+                '''
+            }
+        }
+        stage('Tests unitaires et intégration') {
+            steps {
+                sh '''
+                    set -eu
+                    for numero in 14 15 16 20 22 25; do
+                        test -s "tests/test_kan${numero}.py"
+                    done
+                    "$VENV_CI/bin/python" -m unittest discover -s tests -v
+                '''
+            }
+        }
+        stage('Parité des huit variables H+1') {
+            steps {
+                sh '"$VENV_CI/bin/python" check_kan16.py'
+            }
+        }
+        stage('Compose et PostgreSQL temporaire') {
+            steps {
+                sh '"$VENV_CI/bin/python" verifier_kan25.py'
+            }
+        }
+    }
+    post {
+        always {
+            sh '''
+                case "${VENV_CI:-}" in
+                    /tmp/kan25-ci.??????????) rm -rf -- "$VENV_CI" ;;
+                esac
+            '''
+        }
+    }
+}
