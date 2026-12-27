@@ -298,9 +298,10 @@ def display_dashboard():
     q1, q2, q3, q4 = st.columns(4)
 
     q1.metric(
-        "Complétude",
+        "Champs obligatoires renseignés",
         format_value(quality["completeness"], " %")
     )
+    st.caption("Mesures complètes (5 champs sur 5) — " + format_value(quality["complete_records_pct"], " %"))
 
     q2.metric(
         "Doublons",
