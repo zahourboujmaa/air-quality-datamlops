@@ -87,6 +87,9 @@ def demarrage():
                 time.sleep(1)
         with closing(db):
             verifier_base(db)
+            from verifier_kan13 import verifier
+            verifier(db)
+            print("PASS KAN-13 | Contrat intermodules validé")
     finally:
         docker("rm", "-fv", ident)
     print("PASS KAN-25 | base vide | 2 initialisations | 1 mesure | 1 doublon ignoré | instance supprimée")
