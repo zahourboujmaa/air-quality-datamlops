@@ -55,11 +55,11 @@ def monitoring(days: int = Query(1, ge=1, le=7),
                           AND (payload->>'timestamp_h1')::timestamptz < %s
                     """, (start, end))
                     payloads = [r["payload"] for r in cur.fetchall()]
-        pairs, issued = aligned_predictions(payloads, actual, start, end)
+        pairs, processed = aligned_predictions(payloads, actual, start, end)
         current_features = hour_features(actual,start,end)
         reference_features = hour_features(reference,ref_start,ref_end)
         return dict(start=start, end=end, reference_start=ref_start, reference_end=ref_end,
-                    outbox_available=outbox, eligible_issued=issued, pairs=pairs,
+                    outbox_available=outbox, eligible_processed=processed, pairs=pairs,
                     drift=drift_stats(current_features, reference_features))
     except Exception as exc:
         # Do not expose connection strings or passwords.
