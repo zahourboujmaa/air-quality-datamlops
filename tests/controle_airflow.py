@@ -81,6 +81,7 @@ def tester():
         assert cur.fetchone() == (None, None, None), "Utiliser une base de test vierge"
         for nom in ("kan25_init.sql", "kan14.sql"):
             cur.execute((ROOT / "spark" / nom).read_text())
+        cur.execute((ROOT / "airflow/sql/kan18_cloture.sql").read_text())
         cur.execute("""INSERT INTO air_quality_measurements
             (sensor_id,timestamp,pm2_5,pm10,is_anomaly) VALUES
             ('A','2025-01-01',1,2,false),('A','2025-01-02',10,20,false),
@@ -93,6 +94,10 @@ def tester():
         ctx = dict(data_interval_start=instant, data_interval_end=instant+batch.JOUR)
         assert batch.nouvelles(**ctx) and not batch.terminee(**ctx)
         cur.execute("UPDATE kan14_outbox SET sent=true WHERE event_key='x'")
+        db.commit()
+        assert not batch.terminee(**ctx), "La vidange de l’outbox seule ne clôture pas la journée"
+        batch.confirmer_import(cur, instant.date()-batch.JOUR, 1, "essai-2025-01-01")
+        batch.confirmer_import(cur, instant.date(), 3, "essai-2025-01-02")
         db.commit()
         assert batch.terminee(**ctx)
         for nom in ("attendre_mesures", "attendre_traitement"):
@@ -134,11 +139,19 @@ def tester():
     serveur = Controller(boite, hostname="127.0.0.1", port=18025)
     serveur.start()
     try:
-        assert bag.dags["air_quality_alert_test"].test(execution_date=instant).state == DagRunState.FAILED
+        test = bag.dags["air_quality_alert_test"]
+        # Le scheduler réel et ses deux tentatives sont contrôlés séparément.
+        test.get_task("echec_controle").retries = 0
+        echec = test.test(execution_date=instant, run_conf={"panne": True})
+        assert echec.state == DagRunState.FAILED
         assert boite.recu.wait(5), "Courriel non reçu"
         corps = boite.mail.get_body().get_content()
         assert all(s in corps for s in ("air_quality_alert_test","echec_controle","Date UTC","RuntimeError"))
+        assert echec.run_id in corps
         print("SMTP local reçu", boite.mail["Subject"], corps.split("Journal")[0])
+        succes = test.test(execution_date=instant+batch.JOUR, run_conf={"panne": False})
+        assert succes.state == DagRunState.SUCCESS
+        print("Retour au succès", succes.run_id)
     finally:
         serveur.stop()
 
