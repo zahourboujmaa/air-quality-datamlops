@@ -98,6 +98,9 @@ def process(db, producer, raw, prefix="", predict=None):
         inserted = c.fetchone()
         if inserted:
             forecast = predict(c, sid, stamp) if predict else None
+            if isinstance(forecast, dict):
+                rec.update(forecast)
+                forecast = forecast["predicted_pm25_h1"]
             finished = now()
             delay = (finished-event).total_seconds()*1000
             rec.update(ingestion_time=received.isoformat(), processing_time=finished.isoformat(),
@@ -137,7 +140,10 @@ def main():
         raise SystemExit("Lire KAN14.md avant de lancer avec --apply.")
     prediction = None
     chemin = os.getenv("KAN16_MODELE_LOCAL")
-    if chemin:
+    if os.getenv("KAN22_ACTIF") == "1":
+        from kan22 import consommation
+        prediction = consommation
+    elif chemin:
         import joblib
         from kan16 import predicteur
         prediction = predicteur(joblib.load(chemin))

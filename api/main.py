@@ -48,6 +48,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+import os as configuration_kan22
+if configuration_kan22.getenv("KAN22_ACTIF") == "1":
+    from api_kan22 import routeur
+    app.include_router(routeur)
+
+
 @app.get("/")
 def root():
     return {
