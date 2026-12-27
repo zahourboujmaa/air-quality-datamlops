@@ -94,7 +94,7 @@ st.caption(
 
 try:
     api_status = get_api_status()
-    df = to_dataframe(get_measurements(limit))
+    df = pd.DataFrame(get_measurements(limit))
 
 except Exception as e:
     st.error(f"Erreur de connexion à l'API : {e}")
@@ -135,7 +135,7 @@ for column in [
 
 df["timestamp"] = pd.to_datetime(
     df["timestamp"],
-    errors="coerce"
+    errors="coerce", utc=True
 )
 
 sensors = sorted(
@@ -553,31 +553,51 @@ st.divider()
 
 
 # ==========================================
-# DATA FRESHNESS
+# DATA FRESHNESS & LATENCY - KAN-23
 # ==========================================
 
-st.subheader("⏱️ Fraîcheur des données")
+st.subheader("Fraîcheur et latence des données")
+timestamps = pd.to_datetime(df["timestamp"], errors="coerce", utc=True)
+latest_timestamp = timestamps.max()
+now_utc = pd.Timestamp.now(tz="UTC")
+freshness = (now_utc - latest_timestamp).total_seconds() if pd.notna(latest_timestamp) else None
 
-latest_timestamp = df["timestamp"].max()
+raw_latency = df.get("latency_ms", pd.Series(index=df.index, dtype=float))
+latencies = pd.to_numeric(raw_latency, errors="coerce")
+latencies = latencies[latencies.notna() & (latencies >= 0) & (latencies < float("inf"))]
+
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("Fraîcheur", f"{freshness:.1f} s" if freshness is not None and freshness >= 0 else "N/D")
+c2.metric("Latence ETL moyenne", f"{latencies.mean():.2f} ms" if len(latencies) else "N/D")
+c3.metric("Latence ETL P95", f"{latencies.quantile(.95):.2f} ms" if len(latencies) else "N/D")
+c4.metric("Couverture latence", f"{100 * len(latencies) / len(df):.1f} %")
 
 if pd.notna(latest_timestamp):
+    st.caption(f"Dernière mesure : {latest_timestamp} (UTC)")
+if freshness is not None and freshness < 0:
+    st.warning("Horodatage futur : vérifier les horloges.")
+elif freshness is not None and freshness > 120:
+    st.warning("Dernière mesure ancienne de plus de 120 s.")
 
-    st.metric(
-        "Dernière mesure enregistrée",
-        latest_timestamp.strftime(
-            "%d/%m/%Y %H:%M:%S"
+if len(latencies):
+    latency_df = df.loc[latencies.index].copy()
+    latency_df["latency_ms"] = latencies
+    latency_df["timestamp"] = timestamps.loc[latencies.index]
+    latency_df = latency_df.dropna(subset=["timestamp"])
+    if not latency_df.empty:
+        fig_latency = px.line(
+            latency_df.sort_values("timestamp"),
+            x="timestamp", y="latency_ms", color="sensor_id",
+            markers=True, template="plotly_dark",
+            title="Évolution de la latence ETL",
+            labels={"timestamp": "Date UTC", "latency_ms": "Latence (ms)"}
         )
-    )
-
-    st.info(
-        "Le calcul fiable de la latence nécessite "
-        "la confirmation du fuseau horaire "
-        "utilisé par le Producer et PostgreSQL."
-    )
-
+        st.plotly_chart(fig_latency, use_container_width=True)
 else:
-    st.warning("Horodatage indisponible.")
+    st.info("Aucune latence mesurée dans cette fenêtre. Les anciennes mesures peuvent être NULL.")
 
+st.caption("Source : PostgreSQL / FastAPI / KAN-14. Latence : génération de la mesure → fin du calcul ETL (avant commit SQL et publication Kafka). La fraîcheur utilise UTC, conformément à KAN-14. P95 et couverture portent sur les mesures sélectionnées.")
+st.caption("Seuil indicatif de fraîcheur : 120 secondes. Les latences absentes ou invalides ne sont pas remplacées par zéro.")
 st.divider()
 
 
