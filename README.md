@@ -115,3 +115,15 @@ utiliser un environnement Python dédié avec les dépendances du projet et
 `python -m pip install -r requirements-kan22.txt`. Exécuter ensuite
 `python verifier_kan25.py` pour vérifier Compose et le démarrage PostgreSQL isolé.
 Le pipeline complémentaire est défini dans [Jenkinsfile.kan25](Jenkinsfile.kan25).
+
+## Airflow et validation des modèles
+
+Suivre [le démarrage Linux et WSL](AIRFLOW.md) pour KAN-17. Le DAG manuel
+`air_quality_alert_test` lit PostgreSQL par défaut. Sur une instance de test,
+`{"panne":true}` déclenche deux tentatives et une alerte SMTP finale.
+Relancer avec `{"panne":false}` pour vérifier le retour au succès.
+
+Le [calcul journalier et le backfill](KAN18_19.md) attendent une clôture explicite
+par jour UTC. Installer la migration après KAN-14 avant de les activer.
+La [décision MLflow](KAN21.md) reste désactivée par défaut. Les contrôles KAN-22
+utilisent un alias temporaire. Voir [les résultats de recette](PREUVES_AIRFLOW.md).
