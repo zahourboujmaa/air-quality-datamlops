@@ -13,7 +13,10 @@ COLUMNS = [
     "pm2_5",
     "pm10",
     "predicted_pm25_h1",
-    "is_anomaly"
+    "is_anomaly",
+    "ingestion_time",
+    "processing_time",
+    "latency_ms"
 ]
 
 
@@ -22,15 +25,14 @@ def to_dataframe(records):
 
     df = pd.DataFrame(records).reindex(columns=COLUMNS)
 
-    df["timestamp"] = pd.to_datetime(
-        df["timestamp"],
-        errors="coerce"
-    )
+    for column in ("timestamp", "ingestion_time", "processing_time"):
+        df[column] = parse_utc(df[column])
 
     numeric_columns = [
         "pm2_5",
         "pm10",
-        "predicted_pm25_h1"
+        "predicted_pm25_h1",
+        "latency_ms"
     ]
 
     for column in numeric_columns:
@@ -41,9 +43,7 @@ def to_dataframe(records):
 
     df["is_anomaly"] = df["is_anomaly"].astype("boolean")
 
-    return df.sort_values(
-        "timestamp"
-    ).reset_index(drop=True)
+    return df.sort_values("timestamp", kind="stable").reset_index(drop=True)
 
 
 def compute_kpis(df):
@@ -115,9 +115,7 @@ def check_data_quality(df):
     )
 
     duplicates = int(
-        df.duplicated(
-            subset=["sensor_id", "timestamp"]
-        ).sum()
+        duplicate_measurement_mask(df).sum()
     )
 
     negative_values = int(
@@ -152,3 +150,36 @@ def check_data_quality(df):
             if completeness is not None else None
         )
     }
+
+def parse_utc(values):
+    """Accepte les timestamps ISO mixtes; les dates naïves sont en UTC (KAN-14)."""
+    return pd.to_datetime(values, format="mixed", errors="coerce", utc=True)
+
+
+def duplicate_measurement_mask(df):
+    """Seules les clés valides peuvent former un doublon; garder la première."""
+    keys = pd.DataFrame({"sensor_id": df["sensor_id"], "timestamp": parse_utc(df["timestamp"])})
+    valid = keys["sensor_id"].notna() & keys["sensor_id"].astype("string").str.strip().ne("").fillna(False) & keys["timestamp"].notna()
+    return valid & keys.duplicated(subset=["sensor_id", "timestamp"], keep="first")
+
+
+def valid_latencies(df):
+    raw = df.get("latency_ms", pd.Series(index=df.index, dtype=float))
+    values = pd.to_numeric(raw, errors="coerce")
+    return values[values.notna() & (values >= 0) & (values < float("inf"))]
+
+
+def monitoring_metrics(df, now=None, threshold=120):
+    """Indicateurs calculés sans Streamlit, sur la fenêtre sélectionnée."""
+    latest = parse_utc(df["timestamp"]).max()
+    now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+    now = now.tz_localize("UTC") if now.tzinfo is None else now.tz_convert("UTC")
+    freshness = (now - latest).total_seconds() if pd.notna(latest) else None
+    latencies = valid_latencies(df)
+    state = ("unavailable" if freshness is None else "future" if freshness < 0
+             else "stale" if freshness > threshold else "fresh")
+    return dict(latest=latest, freshness_s=freshness, freshness_state=state,
+                mean_ms=float(latencies.mean()) if len(latencies) else None,
+                p95_ms=float(latencies.quantile(.95, interpolation="linear")) if len(latencies) else None,
+                coverage_pct=100 * len(latencies) / len(df) if len(df) else None,
+                valid_count=len(latencies), total=len(df))

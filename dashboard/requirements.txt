@@ -1,6 +1,6 @@
 streamlit
 plotly
-pandas
+pandas>=2.0
 requests
 streamlit-autorefresh
 graphviz
