@@ -51,5 +51,13 @@ class TestKAN23(unittest.TestCase):
         self.assertIsNone(m["mean_ms"])
         self.assertIsNone(m["p95_ms"])
 
+class TestCompletude(unittest.TestCase):
+    def test_champs_et_mesures(self):
+        a = record("2026-12-27T12:00:00Z")
+        b = dict(record("2026-12-27T12:01:00Z"), is_anomaly=None)
+        for rows, expected in [([], (None, None)), ([a], (100, 100)), ([a, b], (90, 50))]:
+            q = check_data_quality(to_dataframe(rows))
+            self.assertEqual((q["completeness"], q["complete_records_pct"]), expected)
+
 if __name__ == "__main__":
     unittest.main()
