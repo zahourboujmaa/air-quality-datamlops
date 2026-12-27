@@ -21,3 +21,5 @@ du même capteur. Comparer les indicateurs sur la même fenêtre API et
 documenter UTC, effectif, couverture, complétude et doublons. Enregistrer
 la vidéo et joindre les preuves à Jira. Ne pas substituer des données fictives
 aux résultats d'intégration.
+
+Les champs obligatoires sont sensor_id, timestamp, pm2_5, pm10 et is_anomaly. L’accueil distingue les champs renseignés des mesures complètes. Le score de gouvernance utilise les mesures complètes. Si un seul champ manque sur deux mesures, 90 % des champs sont renseignés et 50 % des mesures sont complètes.
