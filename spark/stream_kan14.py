@@ -72,6 +72,8 @@ def setup(db, temporary=False):
             c.execute("CREATE TEMP TABLE air_quality_measurements (sensor_id varchar(20), timestamp timestamp, lat float8, lon float8, pm2_5 float8, pm10 float8, no2 float8, o3 float8, temperature float8, humidity int, is_anomaly boolean, predicted_pm25_h1 float8)")
             c.execute("CREATE TEMP TABLE kan14_outbox (event_key text PRIMARY KEY, payload jsonb NOT NULL, sent boolean NOT NULL DEFAULT false)")
             c.execute("SET search_path TO pg_temp")
+        if not temporary:
+            c.execute(Path(__file__).with_name("kan25_init.sql").read_text(encoding="utf-8"))
         sql = Path(__file__).with_name("kan14.sql").read_text()
         c.execute(sql.split("CREATE TABLE IF")[0] if temporary else sql)
 

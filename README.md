@@ -106,3 +106,12 @@ Les push directs sur `main` sont bloqués. Tous les membres de l'équipe suivent
 - **Phase 3 (MLOps, MLflow & FastAPI) :** Babana Ahmed
 - **Phase 4 (Dashboard Streamlit & Gouvernance) :** Rigati Mohammed
 - **Encadrante :** Prof. Yasmine Laamari
+
+<!-- KAN25 -->
+## Démarrage et vérification KAN-25
+
+Consulter [la procédure détaillée](KAN25.md). Sur une machine de test équipée de Docker,
+utiliser un environnement Python dédié avec les dépendances du projet et
+`python -m pip install -r requirements-kan22.txt`. Exécuter ensuite
+`python verifier_kan25.py` pour vérifier Compose et le démarrage PostgreSQL isolé.
+Le pipeline complémentaire est défini dans [Jenkinsfile.kan25](Jenkinsfile.kan25).
