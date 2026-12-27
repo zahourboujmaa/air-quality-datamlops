@@ -33,36 +33,36 @@ def hour_features(hourly, start, end):
 
 
 def aligned_predictions(payloads, hourly, start, end):
-    """First valid issued forecast for each sensor/target/model/version.
-    KAN-16 allows issuance during the target hour, not after it closes.
+    """Première prévision traitée par capteur, heure cible, modèle et version.
+    La clôture porte sur la fin du traitement ETL, avant la publication Kafka.
     """
     first = {}
     for p in payloads:
         try:
             target = utc(p["timestamp_h1"])
             event = utc(p["timestamp"])
-            issued = utc(p["processing_time"])
+            processed = utc(p["processing_time"])
             yhat = float(p["predicted_pm25_h1"])
             sensor, name, version = [str(p[k]) for k in ("sensor_id", "model_name", "model_version")]
             if any(p[k] is None or not str(p[k]).strip() for k in ("sensor_id","model_name","model_version")):
                 continue
             if not (start <= target < end and target == floor_hour(target)
-                    and target == floor_hour(event) and event <= issued < target+HOUR
+                    and target == floor_hour(event) and event <= processed < target+HOUR
                     and isfinite(yhat)):
                 continue
             key = sensor, target, name, version
-            if key not in first or issued < first[key][0]:
-                first[key] = issued, yhat
+            if key not in first or processed < first[key][0]:
+                first[key] = processed, yhat
         except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
             continue
     matched = []
-    for (sensor, target, name, version), (issued, pred) in sorted(first.items()):
+    for (sensor, target, name, version), (processed, pred) in sorted(first.items()):
         obs = hourly.get((sensor, target))
         if obs is None:
             continue
         actual, _, count = obs
         matched.append(dict(sensor_id=sensor, timestamp_h1=target.isoformat(),
-                            issued_at=issued.isoformat(), model_name=name, model_version=version,
+                            processed_at=processed.isoformat(), model_name=name, model_version=version,
                             predicted=pred, observed=actual, observations=count,
                             absolute_error=abs(pred-actual)))
     return matched, len(first)
