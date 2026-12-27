@@ -34,10 +34,13 @@ def get_db_connection():
 async def lifespan(app):
     with closing(get_db_connection()) as conn, conn:
         with conn.cursor() as cursor:
-            cursor.execute(
-                "ALTER TABLE IF EXISTS air_quality_measurements "
-                "ADD COLUMN IF NOT EXISTS predicted_pm25_h1 DOUBLE PRECISION"
-            )
+            cursor.execute("""
+                ALTER TABLE IF EXISTS air_quality_measurements
+                ADD COLUMN IF NOT EXISTS predicted_pm25_h1 DOUBLE PRECISION,
+                ADD COLUMN IF NOT EXISTS ingestion_time TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS processing_time TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS latency_ms DOUBLE PRECISION
+            """)
     yield
 
 
@@ -80,7 +83,7 @@ def get_measurements(
         if sensor_id:
             cur.execute(
                 """
-                SELECT sensor_id, timestamp, pm2_5, pm10, predicted_pm25_h1, is_anomaly
+                SELECT sensor_id, timestamp, pm2_5, pm10, predicted_pm25_h1, is_anomaly, ingestion_time, processing_time, latency_ms
                 FROM air_quality_measurements
                 WHERE sensor_id = %s
                 ORDER BY timestamp DESC
@@ -91,7 +94,7 @@ def get_measurements(
         else:
             cur.execute(
                 """
-                SELECT sensor_id, timestamp, pm2_5, pm10, predicted_pm25_h1, is_anomaly
+                SELECT sensor_id, timestamp, pm2_5, pm10, predicted_pm25_h1, is_anomaly, ingestion_time, processing_time, latency_ms
                 FROM air_quality_measurements
                 ORDER BY timestamp DESC
                 LIMIT %s;
@@ -119,7 +122,7 @@ def get_latest_predictions():
                 pm2_5,
                 pm10,
                 predicted_pm25_h1,
-                is_anomaly
+                is_anomaly, ingestion_time, processing_time, latency_ms
             FROM air_quality_measurements
             ORDER BY sensor_id, timestamp DESC;
             """
