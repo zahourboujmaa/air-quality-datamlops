@@ -91,7 +91,7 @@ def display():
         pairs = pd.DataFrame(data["pairs"])
         if pairs.empty:
             st.info("Aucune paire prévision/observation exploitable. Activer un champion validé dans le flux et attendre la clôture d'une heure cible.")
-            st.caption(f"Prévisions horaires éligibles, avant appariement : {data['eligible_issued']}. Outbox présente : {data['outbox_available']}.")
+            st.caption(f"Prévisions horaires éligibles, avant appariement : {data['eligible_processed']}. Outbox présente : {data['outbox_available']}.")
         else:
             pairs["Modèle / version"] = pairs["model_name"]+" / v"+pairs["model_version"]
             options = sorted(pairs["Modèle / version"].unique())
@@ -104,7 +104,7 @@ def display():
             a,b,c=st.columns(3)
             a.metric("MAE observée",f"{selection.absolute_error.mean():.2f} µg/m³")
             b.metric("Couples capteur / heure",len(selection))
-            c.metric("Dernière version observée",str(pairs.sort_values("issued_at").iloc[-1]["Modèle / version"]))
+            c.metric("Dernière version appariée par heure de traitement",str(pairs.sort_values("processed_at").iloc[-1]["Modèle / version"]))
             selection["timestamp_h1"] = pd.to_datetime(selection["timestamp_h1"],utc=True)
             plot = selection.melt(id_vars=["timestamp_h1","sensor_id"],value_vars=["predicted","observed"],
                                  var_name="Série",value_name="PM2.5 (µg/m³)")
@@ -114,7 +114,7 @@ def display():
             st.plotly_chart(fig,use_container_width=True)
             st.dataframe(selection,hide_index=True,use_container_width=True)
             st.download_button("Exporter les prévisions alignées",selection.to_csv(index=False).encode("utf-8-sig"),"kan24_mae.csv","text/csv")
-        st.caption("Première prévision réellement émise avant la clôture, par capteur, heure cible et version (KAN-22). Observation : moyenne PM2.5 des paires valides de cette heure (KAN-16). Aucune imputation.")
+        st.caption("Première prévision traitée avant la clôture par capteur, heure cible, modèle et version, parmi les envois confirmés. Heure de publication Kafka inconnue. Observation : moyenne PM2.5 des paires valides de cette heure (KAN-16). Aucune imputation.")
         st.divider()
         st.subheader("Dérive des données")
         st.caption(f"Référence historique UTC : {data['reference_start']} → {data['reference_end']} (fin exclue).")
