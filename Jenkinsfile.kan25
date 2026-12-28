@@ -21,7 +21,7 @@ pipeline {
                 sh '''
                     set -eu
                     python3.12 -m venv "$VENV_CI"
-                    "$VENV_CI/bin/python" -m pip install -r requirements.txt -r requirements-kan22.txt "pydantic>=2,<3" "pandas>=2,<3" "setuptools<81" joblib
+                    "$VENV_CI/bin/python" -m pip install -r requirements-demo.txt
                     "$VENV_CI/bin/python" -m pip check
                 '''
             }
@@ -30,7 +30,7 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-                    for numero in 14 15 16 20 22 25; do
+                    for numero in 13 14 15 16 17 1819 20 21 22 23 24 25 30; do
                         test -s "tests/test_kan${numero}.py"
                     done
                     "$VENV_CI/bin/python" -m unittest discover -s tests -v

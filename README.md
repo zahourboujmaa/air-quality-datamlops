@@ -127,3 +127,10 @@ Le [calcul journalier et le backfill](KAN18_19.md) attendent une clôture explic
 par jour UTC. Installer la migration après KAN-14 avant de les activer.
 La [décision MLflow](KAN21.md) reste désactivée par défaut. Les contrôles KAN-22
 utilisent un alias temporaire. Voir [les résultats de recette](PREUVES_AIRFLOW.md).
+
+## Démonstration isolée et intégration H+1
+
+Depuis WSL, lancer `bash scripts/demo.sh up`, puis `bash scripts/demo.sh check`
+après le démarrage de l’API. Ouvrir [Parcours des mesures](http://localhost:8501/Trace).
+Voir [le guide de recette](RECETTE_H1.md) pour le test de panne, les limites,
+la provenance et les critères avant fusion. Le fichier Compose historique reste indépendant.
