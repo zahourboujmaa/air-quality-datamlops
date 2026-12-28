@@ -1,4 +1,7 @@
+from pathlib import Path
 import math
+import json
+import secrets
 import os
 from contextlib import asynccontextmanager, closing
 import sys
@@ -7,7 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import Optional
 import psycopg2
 from psycopg2.extras import RealDictCursor
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Header, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 # Force UTF-8 encoding on Windows to prevent UnicodeEncodeError during /retrain
@@ -65,7 +68,8 @@ def root():
         "endpoints": [
             "/measurements",
             "/predictions/latest",
-            "/predict",
+            "/trace/events",
+            "/predictions/h1" if os.getenv("KAN22_ACTIF") == "1" else "/predict",
             "/anomalies",
             "/retrain",
         ],
@@ -165,8 +169,10 @@ class ForecastInput(BaseModel):
     pm10_lag1: float = Field(ge=0, allow_inf_nan=False)
 
 
-@app.post("/predict")
+@app.post("/predict", deprecated=True)
 def predict_forecast(measurements: ForecastInput):
+    if os.getenv("KAN22_ACTIF") == "1":
+        raise HTTPException(410, "Utiliser /predictions/h1 avec les mesures horodatées")
     import joblib
     import mlflow
     import pandas as pd
@@ -205,29 +211,36 @@ def predict_forecast(measurements: ForecastInput):
 
 
 @app.post("/retrain")
-def trigger_retrain():
+def trigger_retrain(x_retrain_token: Optional[str] = Header(default=None)):
+    token = os.getenv("RETRAIN_TOKEN")
+    if not token or not secrets.compare_digest(token.encode(), (x_retrain_token or "").encode()):
+        raise HTTPException(403, "Réentraînement non autorisé")
     try:
-        env = os.environ.copy()
-        env["PYTHONUTF8"] = "1"
         result = subprocess.run(
-            [sys.executable, "mlflow_app/train.py"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            env=env,
-            check=True,
+            [sys.executable, "-m", "mlflow_app.train"], cwd=Path(__file__).resolve().parents[1],
+            capture_output=True, text=True, encoding="utf-8", check=True, timeout=900,
         )
-        return {
-            "status": "success",
-            "message": "Réentraînement terminé et nouveau modèle enregistré dans MLflow.",
-            "logs": result.stdout.strip().splitlines()[-10:],
-        }
-    except subprocess.CalledProcessError as e:
-        error_msg = e.stderr or e.stdout or str(e)
-        raise HTTPException(status_code=500, detail=f"Erreur lors de l'entraînement: {error_msg}")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Erreur inattendue: {str(e)}")
+        return {"status": "success", **json.loads(result.stdout.strip().splitlines()[-1])}
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Délai d’entraînement dépassé") from None
+    except (subprocess.CalledProcessError, ValueError, IndexError):
+        raise HTTPException(500, "Échec de l’entraînement ou de la publication") from None
+
 
 # KAN-24 monitoring routes
 from api.monitoring_kan24 import router as kan24_router
 app.include_router(kan24_router)
+
+
+@app.get("/trace/events")
+def trace_events():
+    """Dernières publications confirmées, sans contenu brut ni secrets."""
+    with closing(get_db_connection()) as conn, conn.cursor() as cur:
+        cur.execute("""SELECT event_key, payload->>'sensor_id' AS sensor_id,
+            payload->>'timestamp' AS observed_utc, payload->>'processing_time' AS processed_utc,
+            payload->'measurements'->'pm2_5' AS pm25, payload->'latency_ms' AS latency_ms,
+            payload->'is_anomaly' AS anomaly, payload->>'timestamp_h1' AS target_utc,
+            payload->'predicted_pm25_h1' AS forecast, payload->>'model_name' AS model,
+            payload->>'model_version' AS version
+            FROM kan14_outbox WHERE sent ORDER BY payload->>'processing_time' DESC LIMIT 30""")
+        return {"events": cur.fetchall()}
