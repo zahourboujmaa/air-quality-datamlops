@@ -20,15 +20,21 @@ case "${1:-up}" in
     up) dc config -q; dc up -d --build; dc ps ;;
     check) dc exec -T api python -m scripts.verify_demo ;;
     recovery)
-        dc exec -T api python -m scripts.verify_demo
-        dc stop consumer
-        trap 'dc start consumer' EXIT
+        # Réutiliser le conteneur exact sans redémarrer init ni réentraîner.
+        id=$(dc ps -q consumer | tr -d '\r')
+        [[ $id =~ ^[0-9a-f]{12,64}$ ]] || { echo "Consommateur unique actif requis"; exit 1; }
+        version=$(dc exec -T api python -m scripts.verify_demo --version-only | tr -d '\r')
+        [[ $version =~ ^[0-9]+$ ]] || { echo "Version initiale invalide"; exit 1; }
+        echo "PASS flux avant arrêt, version $version"
+        resume_consumer() { "${engine[@]}" start "$id" >/dev/null; }
+        trap resume_consumer EXIT
+        "${engine[@]}" stop "$id" >/dev/null
         start=$(date +%s)
         sleep 12
         end=$(date +%s)
-        dc start consumer
+        resume_consumer
         trap - EXIT
-        dc exec -T api python -m scripts.verify_demo "$start" "$end" ;;
+        dc exec -T api python -m scripts.verify_demo "$start" "$end" --expected "$version" ;;
     logs) dc logs --tail 50 ;;
     down) dc down ;;
     *) echo 'up | check | recovery | logs | down'; exit 2 ;;
