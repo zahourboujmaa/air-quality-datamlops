@@ -55,7 +55,7 @@ air-quality-datamlops/
 
 ### 1. Environnement Python et Infrastructure Docker
 ```bash
-git clone [https://github.com/zahourboujmaa/air-quality-datamlops.git](https://github.com/zahourboujmaa/air-quality-datamlops.git)
+git clone https://github.com/zahourboujmaa/air-quality-datamlops.git
 cd air-quality-datamlops
 python -m venv .venv
 source .venv/Scripts/activate   # Windows (Git Bash)
@@ -69,11 +69,18 @@ python mlflow_app/prepare_dataset.py
 python mlflow_app/train.py
 ```
 
-### 3. Lancement des Services (4 terminaux séparés)
-- **Consumer ETL :** `python spark/consumer_etl.py`
-- **Producer IoT :** `python producer/producer.py`
-- **API FastAPI :** `uvicorn api.main:app --reload --port 8000`
-- **Dashboard Streamlit :** `streamlit run dashboard/app.py`
+### 3. Flux et dashboard principal (KAN-11)
+
+Compose démarre FastAPI et Streamlit. Ne pas les relancer sur les mêmes ports.
+Pour alimenter la base principale, démarrer un seul consommateur puis un seul producteur
+dans deux terminaux séparés, après lecture de [KAN14.md](KAN14.md) et configuration
+de PGPASSWORD dans le terminal du consommateur.
+
+- Consumer ETL : `python -m spark.stream_kan14 --apply`
+- Producer IoT : `python -m producer.producer`
+
+Voir [la recette et les ports alternatifs](RECETTE_EQUIPE.md) avant de démarrer si la démo
+isolée est active. Les volumes et les données de la démo sont indépendants.
 
 ### 4. Interfaces Web
 - **Dashboard Streamlit :** `http://localhost:8501`

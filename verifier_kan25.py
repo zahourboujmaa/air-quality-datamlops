@@ -28,13 +28,14 @@ def docker(*args, env=None, delai=90):
 
 def compose():
     docker("compose", "config", "--quiet")
-    noms = docker("compose", "config", "--services").splitlines()
-    exiger(noms, "Aucun service dans Compose")
-    print("Compose valide | services", ", ".join(noms))
-    print("Fichiers CI", ", ".join(p.name for p in Path(".").glob("Jenkinsfile*")))
-    print("Streamlit à confirmer avec KAN-11" if not any(
-        "streamlit" in n.lower() or "dashboard" in n.lower() for n in noms) else
-          "Service dashboard repéré, disponibilité HTTP non testée")
+    services = json.loads(docker("compose", "config", "--format", "json"))["services"]
+    dashboard = services.get("streamlit", {})
+    exiger("api" in services and dashboard.get("environment", {}).get(
+        "AIR_QUALITY_API_URL") == "http://api:8000", "KAN-11 : liaison API absente")
+    exiger(any(str(port.get("target")) == "8501" and port.get("published")
+               for port in dashboard.get("ports", [])), "KAN-11 : port Streamlit absent")
+    print("Compose valide | services", ", ".join(services))
+    print("KAN-11 | configuration validée | contrôle HTTP séparé")
 
 
 def verifier_base(db):

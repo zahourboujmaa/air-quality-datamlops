@@ -28,7 +28,7 @@ services:
     container_name: postgres_air
     environment:
       POSTGRES_USER: admin
-      POSTGRES_PASSWORD: adminpassword
+      POSTGRES_PASSWORD: &pg_password adminpassword
       POSTGRES_DB: air_quality_db
     ports:
       - "5432:5432"
@@ -43,6 +43,57 @@ services:
     command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:////mlruns/mlflow.db --default-artifact-root mlflow-artifacts:/ --artifacts-destination /mlruns --serve-artifacts
     volumes:
       - mlflow_data:/mlruns
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.demo
+    command: ["python", "kan11.py"]
+    depends_on: [postgres]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: air_quality_db
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: *pg_password
+      PGPASSWORD: *pg_password
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      KAN22_ACTIF: "${KAN22_ACTIF:-0}"
+      KAN22_URI: "${KAN22_URI:-http://mlflow:5000}"
+      KAN22_MODELE: "${KAN22_MODELE:-}"
+      KAN22_ALIAS: "${KAN22_ALIAS:-champion}"
+    ports:
+      - "127.0.0.1:${AIR_API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/measurements?limit=1', timeout=4).close()"]
+      interval: 10s
+      timeout: 6s
+      retries: 8
+      start_period: 45s
+
+  streamlit:
+    build:
+      context: .
+      dockerfile: Dockerfile.demo
+    command: ["python", "-m", "streamlit", "run", "dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true", "--browser.gatherUsageStats=false"]
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      - PYTHONPATH=/app:/app/dashboard
+      - AIR_QUALITY_API_URL=http://api:8000
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - KAN24_AIRFLOW_URL
+      - KAN24_AIRFLOW_USER
+      - KAN24_AIRFLOW_PASSWORD
+      - KAN24_AIRFLOW_TOKEN
+      - KAN24_DAG_IDS
+    ports:
+      - "127.0.0.1:${AIR_DASHBOARD_PORT:-8501}:8501"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=4).close()"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
 
   jenkins:
     build:
