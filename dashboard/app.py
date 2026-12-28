@@ -1,3 +1,4 @@
+import os
 
 import streamlit as st
 import pandas as pd
@@ -36,6 +37,8 @@ st.set_page_config(
 # ==================================================
 
 st.title("🌍 Air Quality Intelligence")
+if os.getenv("KAN30_DEMO") == "1":
+    st.info("Simulation • données synthétiques • ouvrez Trace pour suivre le flux.")
 
 st.caption(
     "Plateforme de monitoring de la qualité de l'air "
