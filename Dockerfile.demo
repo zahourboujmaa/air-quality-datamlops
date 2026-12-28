@@ -1,0 +1,14 @@
+FROM python:3.12-slim
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+WORKDIR /app
+COPY requirements-demo.txt requirements-kan22.txt ./
+RUN pip install --no-cache-dir -r requirements-demo.txt && pip check && useradd -m -u 10001 demo && mkdir /registry && chown demo /registry
+COPY *.py ./
+COPY api api
+COPY producer producer
+COPY mlflow_app mlflow_app
+COPY spark spark
+COPY dashboard dashboard
+COPY scripts scripts
+COPY airflow/sql airflow/sql
+USER demo

@@ -3,3 +3,10 @@ __pycache__/
 .pytest_cache/
 
 .venv/
+
+.env
+.env.*
+!.env.example
+**/secrets.toml
+mlruns/
+mlartifacts/

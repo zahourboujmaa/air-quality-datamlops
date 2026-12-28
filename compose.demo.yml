@@ -1,0 +1,92 @@
+name: air-quality-demo
+x-runtime: &runtime
+  build:
+    context: .
+    dockerfile: Dockerfile.demo
+  environment: &env
+    KAN30_DEMO: "1"
+    POSTGRES_HOST: db
+    POSTGRES_USER: demo
+    POSTGRES_DB: air_demo
+    POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:?Mot de passe de demo requis}
+    PGPASSWORD: ${DEMO_DB_PASSWORD}
+    KAFKA_BOOTSTRAP_SERVERS: broker:29092
+    KAN22_ACTIF: "1"
+    KAN22_URI: file:///registry
+    MLFLOW_TRACKING_URI: file:///registry
+    KAN22_MODELE: pm25-simulation-demo
+    KAN22_ALIAS: demo
+  volumes: ["registry:/registry:ro"]
+  depends_on:
+    init: {condition: service_completed_successfully}
+  restart: on-failure:5
+services:
+  db:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_DB: air_demo
+      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD}
+    volumes: ["pg:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "demo", "-d", "air_demo"]
+      interval: 3s
+      retries: 30
+  broker:
+    image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:29092,CONTROLLER://:29093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://broker:29092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@broker:29093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes: ["events:/var/lib/kafka/data"]
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "broker:29092", "--list"]
+      interval: 8s
+      timeout: 10s
+      retries: 20
+  init:
+    <<: *runtime
+    depends_on:
+      db: {condition: service_healthy}
+      broker: {condition: service_healthy}
+    restart: "no"
+    volumes: ["registry:/registry"]
+    command: python -m scripts.demo_init
+  consumer:
+    <<: *runtime
+    command: python -m spark.stream_kan14 --apply
+  producer:
+    build: {context: ., dockerfile: Dockerfile.demo}
+    environment: {KAFKA_BOOTSTRAP_SERVERS: "broker:29092", KAN30_DEMO: "1"}
+    depends_on: {init: {condition: service_completed_successfully}}
+    restart: on-failure:5
+    command: python -m producer.producer
+  api:
+    <<: *runtime
+    ports: ["127.0.0.1:18000:8000"]
+    command: python -m uvicorn api.main:app --host 0.0.0.0
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests;requests.get('http://localhost:8000/measurements',timeout=4).raise_for_status()"]
+      interval: 5s
+      retries: 30
+  streamlit:
+    build: {context: ., dockerfile: Dockerfile.demo}
+    environment:
+      AIR_QUALITY_API_URL: http://api:8000
+      MLFLOW_TRACKING_URI: file:///registry
+      KAN30_DEMO: "1"
+    volumes: ["registry:/registry:ro"]
+    depends_on: {api: {condition: service_healthy}}
+    ports: ["127.0.0.1:8501:8501"]
+    command: python -m streamlit run dashboard/app.py --server.address=0.0.0.0 --server.headless=true --browser.gatherUsageStats=false
+volumes:
+  registry:
+  pg:
+  events:
