@@ -1,7 +1,9 @@
 """Agrégation quotidienne et tests de calcul indépendants du planificateur."""
 from datetime import datetime, timedelta, timezone
 import os
+from math import isfinite
 from importlib.util import find_spec
+
 
 def aggregate_rows(rows):
     grouped = {}
@@ -12,15 +14,18 @@ def aggregate_rows(rows):
         day = ts.date() if hasattr(ts, 'date') else ts
         key = (day, row['sensor_id'])
         bucket = grouped.setdefault(key, {'pm2_5': [], 'pm10': [], 'anomalies': 0, 'source_rows': 0})
-        bucket['pm2_5'].append(float(row['pm2_5']))
-        bucket['pm10'].append(float(row['pm10']))
+        for champ in ('pm2_5', 'pm10'):
+            valeur = row.get(champ)
+            if type(valeur) not in (int, float) or not isfinite(valeur) or valeur < 0:
+                raise ValueError(f"Particule obligatoire absente ou invalide : {champ}")
+            bucket[champ].append(float(valeur))
         if row.get('is_anomaly'):
             bucket['anomalies'] += 1
         bucket['source_rows'] += 1
     results = []
     for (summary_date, sensor_id), b in sorted(grouped.items()):
-        avg_pm2_5 = sum(b['pm2_5']) / len(b['pm2_5']) if b['pm2_5'] else 0.0
-        avg_pm10 = sum(b['pm10']) / len(b['pm10']) if b['pm10'] else 0.0
+        avg_pm2_5 = sum(b['pm2_5']) / len(b['pm2_5'])
+        avg_pm10 = sum(b['pm10']) / len(b['pm10'])
         results.append({
             'summary_date': summary_date,
             'sensor_id': sensor_id,

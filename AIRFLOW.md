@@ -1,10 +1,50 @@
-# Airflow — exploitation et recette
+# Airflow · exploitation et validation
 
-Les quatre DAGs se chargent depuis le dépôt. La base des métadonnées Airflow est distincte de la base des mesures. Le projet cible Airflow 2.10.5 sous Python 3.12. Conserver MLflow 2.11.3 dans le venv ML séparé de KAN-22, pour éviter le conflit SQLAlchemy.
+Quatre DAGs couvrent la [PR 24](https://github.com/zahourboujmaa/air-quality-datamlops/pull/24) et ses compléments locaux. Les décisions de promotion sont désactivées par défaut. La métabase Airflow est séparée de la base des mesures.
 
-## KAN-17 · Démarrage WSL
+| Ticket | DAG | Lancement |
+|---|---|---|
+| [KAN-17](https://air-quality.atlassian.net/browse/KAN-17) | `air_quality_alert_test` | Manuel, panne désactivée par défaut |
+| [KAN-18](https://air-quality.atlassian.net/browse/KAN-18) | `air_quality_daily_aggregation` | Chaque jour à minuit UTC, attente d’un signal explicite |
+| [KAN-19](https://air-quality.atlassian.net/browse/KAN-19) | `air_quality_backfill` | Manuel, dates obligatoires |
+| [KAN-21](https://air-quality.atlassian.net/browse/KAN-21) | `air_quality_model_approval` | Toutes les 15 minutes si activé, ou sur demande |
 
-Depuis la racine du dépôt, dans un terminal WSL dédié, avec PostgreSQL disponible et le consommateur KAN-14 initialisé via KAN-25 :
+## Préparer les deux environnements sous Linux ou WSL
+
+Depuis la racine, contrôler `pwd`, `which python`, `echo "$VIRTUAL_ENV"` et `echo "$AIRFLOW_HOME"`. En WSL, si le virtualenv `air-quality-airflow` existe déjà, vérifier son chemin et sa version avant de le réutiliser. Les commandes ci-dessous proposent des dossiers neufs pour une installation isolée. Conserver les métadonnées des autres installations.
+
+```bash
+python3.12 -m venv "$HOME/venvs/air-quality-ml"
+export KAN21_PYTHON="$HOME/venvs/air-quality-ml/bin/python"
+"$KAN21_PYTHON" -m pip install -r requirements-kan22.txt 'numpy<2' 'pandas>=2,<3' \
+  'scikit-learn>=1.5,<1.7' 'fastapi==0.115.14' 'httpx>=0.27,<0.29' 'pydantic>=2,<3' \
+  'setuptools<81' psycopg2-binary 'kafka-python==3.0.13'
+"$KAN21_PYTHON" -m pip check
+python3.12 -m venv "$HOME/venvs/airflow-qualite"
+source "$HOME/venvs/airflow-qualite/bin/activate"
+python -m pip install -r requirements-airflow.txt
+python -m pip check
+airflow version
+```
+
+Les deux venv séparent SQLAlchemy 1.4 pour Airflow et 2.0 pour MLflow. Python 3.12, Airflow 2.10.5 et MLflow 2.11.3 ont été utilisés pour la recette. Un chemin `KAN21_PYTHON` absolu garantit que le worker lance le bon interpréteur.
+
+## Rejouer la recette isolée
+
+Depuis le venv Airflow, fournir les utilitaires PostgreSQL locaux, notamment `initdb`, `pg_ctl`, `createdb` et `psql`, ainsi que Graphviz (`dot`) et OpenSSL sur le PATH. Utiliser un compte Linux non root et un dossier de sortie neuf. Les ports locaux 55437, 18025, 18080 et 18793 doivent être libres. Pour inclure Kafka, vérifier Java 21, les ports 19092 et 19093 et définir `KAFKA_HOME` vers la distribution Apache Kafka 3.9.1. Le contrôle Kafka est explicitement signalé comme omis sans cette variable.
+
+```bash
+export PATH="$(pg_config --bindir):$PATH"
+# Adapter ce chemin si Kafka est installé ailleurs
+export KAFKA_HOME="$HOME/kafka_2.13-3.9.1"
+bash tests/recette_airflow.sh "$HOME/recette-air-$(date -u +%Y%m%dT%H%M%SZ)"
+```
+
+Le [lanceur](tests/recette_airflow.sh) crée et arrête son propre cluster temporaire PostgreSQL, utilise des métadonnées SQLite neuves et un registre MLflow éphémère. Le script lance les tests du dépôt, les contrôles KAN-13 et KAN-16, un scheduler et un serveur web pour KAN-17, puis les contrôles du [lot quotidien et du backfill](KAN18_19.md) et de la [promotion](KAN21.md). Les données de test sont synthétiques. Les ports SMTP et HTTP sont liés à la boucle locale. Examiner les journaux avant diffusion, en particulier les URL, noms de machines et chemins.
+
+## Démarrage d’une installation de test persistante
+
+Dans chaque terminal du projet, activer le venv Airflow et exporter les variables suivantes, ainsi que le chemin du Python ML.
 
 ```bash
 export AIR_QUALITY_PROJECT_ROOT="$PWD"
@@ -12,64 +52,46 @@ export AIRFLOW_HOME="$HOME/air-quality-airflow"
 export AIRFLOW__CORE__DAGS_FOLDER="$PWD/airflow/dags"
 export AIRFLOW__CORE__LOAD_EXAMPLES=False
 export KAN21_PYTHON="$HOME/venvs/air-quality-ml/bin/python"
-python3.12 -m venv "$HOME/venvs/airflow-qualite"
-source "$HOME/venvs/airflow-qualite/bin/activate"
-python -m pip install 'apache-airflow==2.10.5' 'connexion<3' 'pendulum<4' 'setuptools<81' psycopg2-binary aiosmtpd
-airflow db migrate
-airflow dags list-import-errors
-airflow dags list
+export KAN21_ACTIF=0 KAN21_PROMOUVOIR=0
 ```
 
-Définir dans le gestionnaire de secrets du worker la connexion Airflow `air_quality` ou la variable `AIRFLOW_CONN_AIR_QUALITY` au format URI PostgreSQL (hôte, port, base, utilisateur et mot de passe encodés). Le compte doit lire les mesures et l'outbox et gérer la table de synthèse. Configurer `AIR_QUALITY_ALERT_TO` ainsi que le serveur SMTP Airflow (hôte, port, expéditeur, authentification et TLS du fournisseur). Garder les secrets hors du dépôt. Les variables doivent être présentes avant le démarrage et sur chaque worker.
-
-Pour une installation locale neuve, lancer `airflow standalone` dans ce terminal. Pour une installation existante, utiliser le scheduler et le webserver habituels. Activer le DAG quotidien dans l'interface. Les deux DAGs manuels restent sans planification. Le test volontaire se déclenche uniquement sur un environnement de test par `airflow dags trigger air_quality_alert_test`. Son échec est attendu. Vérifier dans le courriel le DAG, la tâche, la date UTC, le type d'erreur et le lien du journal. Aucun texte brut d'exception n'est envoyé.
-
-## KAN-18 · Journée UTC
-
-Chaque run quotidien traite exclusivement son intervalle UTC [début, fin[. Les deux PythonSensor libèrent le worker entre sondages (60 s). Le premier attend au moins une mesure dans la journée. Le second attend la clôture, une marge de 300 s et l'absence de traitement ou d'envoi en attente pour cette fenêtre. Les lignes historiques sans ingestion_time sont considérées comme importées. Les autres jours n'empêchent pas la clôture. Le délai par sensor est de 3600 s. Régler AIR_QUALITY_GRACE et AIR_QUALITY_TIMEOUT en secondes. Cette règle ne garantit pas l'absence d'arrivées tardives. Relancer un backfill pour celles-ci.
-
-Le contrôle transmet l'effectif via XCom. L'agrégation revérifie cet effectif, compte les lignes par jour et capteur et écrit en transaction. Les colonnes peak_pm2_5 et peak_pm10 sont ajoutées à la table existante. Les moyennes et pics ignorent les valeurs SQL NULL. Le contrôle indépendant ci-dessous doit correspondre à la synthèse.
-
-```sql
-SET TIME ZONE 'UTC';
-SELECT timestamp::date, sensor_id, avg(pm2_5), avg(pm10), max(pm2_5), max(pm10),
-       count(*) FILTER (WHERE is_anomaly), count(*)
-FROM air_quality_measurements
-WHERE timestamp >= DATE '2025-01-02' AND timestamp < DATE '2025-01-03'
-GROUP BY 1,2 ORDER BY 1,2;
-```
-
-## KAN-19 · Reprise
-
-Exemple sur les données de recette, à adapter aux jours réellement disponibles :
+Configurer la connexion PostgreSQL Airflow `air_quality` avec le gestionnaire de secrets du worker ou `AIRFLOW_CONN_AIR_QUALITY`. Exemple uniquement local avec authentification libpq par `PGPASSFILE` protégé et sans mot de passe dans la commande.
 
 ```bash
-airflow dags trigger air_quality_backfill --conf '{"debut":"2025-01-01","fin_exclue":"2025-01-03"}'
-```
-
-Rejouer la même commande après la fin du premier run. Comparer les lignes ordonnées de air_quality_daily_summary avant et après. À sources constantes le second passage écrit zéro ligne. Seuls les groupes présents sont insérés ou actualisés. Aucune suppression automatique si les données sources sont purgées. Les intervalles inversés, ouverts ou entièrement vides sont rejetés.
-
-## KAN-21 · Validation H+1
-
-Le scheduler sonde toutes les 15 minutes si KAN21_ACTIF=1. Définir KAN22_URI, KAN22_MODELE et KAN22_ALIAS comme dans FastAPI et le consommateur. Utiliser exclusivement un registre de confiance et des artefacts contrôlés. L'alias candidat est le signal de disponibilité, distinct du champion. Il doit être positionné par le producteur d'un modèle réel validable. KAN-20 crée une simulation et ne déclenche aucune promotion réelle. Pour une vérification ponctuelle, fournir candidate_version entier à l'exécution manuelle. Le modèle doit être READY, le run FINISHED, le répertoire model lisible via KAN-22, les paramètres simulation=false, horizon_hours=1 et variables conformes à KAN-16.
-
-La fenêtre impose 24 heures cibles UTC distinctes postérieures aux runs, tous capteurs confondus. Les deux heures sources supplémentaires alimentent les retards. Le candidat doit battre strictement la persistance et, s'il existe, le champion sur les mêmes observations. Par défaut seule la décision est journalisée. KAN21_PROMOUVOIR=1 autorise la mise à jour de l'alias après validation. Réserver ce droit à un seul processus. La relecture des alias détecte les changements concurrents sans garantir une transaction distribuée. Conserver le numéro précédent pour un retour manuel. Aucune promotion n'est nécessaire pour exécuter la recette.
-
-## Recette isolée
-
-Ne jamais réutiliser la base ni les métadonnées de l'équipe pour ces essais. Préparer une base PostgreSQL locale **vide** nommée kan19_controle sur un serveur dédié. Renseigner sa propre connexion AIRFLOW_CONN_AIR_QUALITY dans ce shell de test, avec hôte 127.0.0.1 ou localhost. Utiliser un nouveau schéma vide dans une nouvelle base pour chaque reprise de la recette. Le script refuse les tables existantes. Il ne supprime aucune base. Exécuter depuis la racine avec le venv Airflow et les variables de chemin ci-dessus.
-
-```bash
-export AIRFLOW_HOME="$(mktemp -d)"
+export AIRFLOW_CONN_AIR_QUALITY='postgresql://aq@127.0.0.1:5432/air_quality_test'
 export AIRFLOW__SMTP__SMTP_HOST=127.0.0.1 AIRFLOW__SMTP__SMTP_PORT=18025
 export AIRFLOW__SMTP__SMTP_STARTTLS=False AIRFLOW__SMTP__SMTP_SSL=False
-export AIRFLOW__SMTP__SMTP_MAIL_FROM=airflow@example.invalid AIR_QUALITY_ALERT_TO=controle@example.invalid
-export KAN21_TEST_PYTHON="$KAN21_PYTHON"
-airflow db migrate
-"$KAN21_PYTHON" tests/controle_registre.py
-python tests/controle_airflow.py
-"$KAN21_PYTHON" -m unittest discover -s tests -v
-"$KAN21_PYTHON" check_kan16.py
+export AIRFLOW__SMTP__SMTP_MAIL_FROM=airflow@example.invalid
+export AIR_QUALITY_ALERT_TO=controle@example.invalid
 ```
 
-La recette utilise DAG.test, un récepteur SMTP local, PostgreSQL et un registre MLflow temporaire. Les horodatages des jeux sont synthétiques, y compris les heures futures utilisées pour simuler une fenêtre après entraînement. Le test de délai force un sondage négatif et un délai nul. Le journal de l'échec volontaire est normal. Voir [les résultats isolés](PREUVES_AIRFLOW.md). Restent à vérifier sur la cible le scheduler permanent, la messagerie de l'équipe, le registre réel et Jenkins.
+Cet exemple désactive TLS exclusivement sur la boucle locale. Lancer un récepteur de test local dans un terminal dédié avec `python -m aiosmtpd -n -l 127.0.0.1:18025`. Pour la messagerie d’équipe, choisir le destinataire avec Ahmed, utiliser le chiffrement du fournisseur et une connexion SMTP protégée. Ne pas verser les identifiants dans Git.
+
+Pour les mesures, initialiser KAN-25 et KAN-14 puis [la table de clôture](airflow/sql/kan18_cloture.sql) sur la bonne base. Sur des **métadonnées de test neuves**, initialiser Airflow et créer le premier compte local via l’invite interactive.
+
+```bash
+airflow db migrate
+airflow users create --username controle --firstname Air --lastname Test --role Admin --email controle@example.invalid
+airflow dags list-import-errors
+airflow dags list
+airflow dags show air_quality_daily_aggregation --save graphe.png
+```
+
+Dans deux terminaux distincts configurés comme ci-dessus, lancer `airflow scheduler` puis `airflow webserver -H 127.0.0.1 -p 8080`. Vérifier [la santé des services](http://127.0.0.1:8080/health) et la présence des quatre DAGs. Activer le quotidien après installation du signal de clôture. Pour un déploiement partagé, utiliser une métabase et un exécuteur adaptés au service de l’équipe.
+
+## Injection de panne et retour au succès
+
+Sur l’installation de test, activer uniquement le DAG manuel à contrôler. Attendre la fin du premier run avant de lancer le second.
+
+```bash
+airflow dags unpause air_quality_alert_test
+airflow dags trigger air_quality_alert_test --conf '{"panne":true}'
+airflow dags list-runs -d air_quality_alert_test
+# Après le passage à failed et la réception d’une seule alerte
+airflow dags trigger air_quality_alert_test --conf '{"panne":false}'
+airflow dags list-runs -d air_quality_alert_test
+```
+
+La première tentative échoue puis une seconde est autorisée après cinq secondes. La notification finale contient le DAG, la tâche, l’identifiant du run, la date UTC et une cause contrôlée. Le texte arbitraire des exceptions reste dans le journal. Sans destinataire, une erreur de configuration est consignée. Le retour nominal exécute une lecture PostgreSQL en transaction de lecture seule. Vérifier `donnees_presentes=True` sur une base alimentée. Le [test avec scheduler](tests/controle_kan17.py) contrôle ces étapes et le nombre de messages.
+
+Les délais, les commandes Kafka, le protocole d’import et la requête de rapprochement figurent dans [KAN18_19.md](KAN18_19.md). Les conditions de promotion, les paramètres de modèle et le contrôle d’alias sont dans [KAN21.md](KAN21.md). Consulter [la synthèse des contrôles](PREUVES_AIRFLOW.md) avant toute revue.
