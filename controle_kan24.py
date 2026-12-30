@@ -74,7 +74,11 @@ def collect(api, days, lag, air_days, out):
                             for k,v in sorted(grouped.items())],
             drift_available=sum(r.get("score") is not None for r in drift))
         output_csv(out/"kan24_paires.csv", pairs)
-        output_csv(out/"kan24_derive.csv", drift)
+        output_csv(out/"kan24_derive.csv", [
+            dict(row, debut_utc=data["start"], fin_utc=data["end"],
+                 reference_debut_utc=data["reference_start"], reference_fin_utc=data["reference_end"])
+            for row in drift
+        ])
     base = os.getenv("KAN24_AIRFLOW_URL", "").rstrip("/")
     since = now - timedelta(days=air_days)
     report["airflow_window"] = {"start": since.isoformat(),"end":now.isoformat()}
@@ -85,7 +89,7 @@ def collect(api, days, lag, air_days, out):
         token = os.getenv("KAN24_AIRFLOW_TOKEN")
         auth = (user,password) if user and password and not token else None
         headers = {"Authorization":"Bearer "+token} if token else {}
-        ids = os.getenv("KAN24_DAG_IDS","air_quality_daily_aggregation,air_quality_model_approval,air_quality_backfill")
+        ids = os.getenv("KAN24_DAG_IDS","air_quality_alert_test,air_quality_daily_aggregation,air_quality_model_approval,air_quality_backfill")
         for dag in dict.fromkeys(d.strip() for d in ids.split(",") if d.strip()):
             try:
                 runs = fetch_dag_runs(get,base+"/api/v1/dags/"+quote(dag,safe="")+"/dagRuns",
@@ -98,15 +102,18 @@ def collect(api, days, lag, air_days, out):
             except Exception as exc:
                 status = getattr(getattr(exc,"response",None),"status_code",None)
                 report["airflow"].append({"dag":dag,"error":status or getattr(exc,"code",None) or type(exc).__name__})
-    output_csv(out/"kan24_airflow.csv",report["airflow"])
+    output_csv(out/"kan24_airflow.csv", [
+        dict(row, debut_utc=since.isoformat(), fin_utc=now.isoformat())
+        for row in report["airflow"]
+    ])
     (out/"rapport_kan24.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     return report
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--api", default="http://127.0.0.1:18001")
-    p.add_argument("--days", type=int, default=1, choices=range(1,8))
-    p.add_argument("--reference-lag",type=int,default=17)
+    p.add_argument("--days", type=int, default=2, choices=range(1,8))
+    p.add_argument("--reference-lag",type=int,default=21)
     p.add_argument("--air-days", type=int,default=7,choices=(1,7,30))
     args = p.parse_args()
     if not args.days <= args.reference_lag <= 90:
