@@ -18,8 +18,8 @@ st.set_page_config(page_title="Monitoring MLOps", page_icon="📊", layout="wide
 st.title("📊 Monitoring ML & DataOps")
 st.caption("KAN-24 • Prévisions horaires, dérive des variables et exécutions Airflow")
 
-days = st.sidebar.selectbox("Fenêtre ML (jours)", [1, 2, 3, 7])
-lag = st.sidebar.number_input("Décalage référence historique (jours)", min_value=days, max_value=90, value=max(days,17))
+days = st.sidebar.selectbox("Fenêtre ML (jours)", [1, 2, 3, 7], index=1)
+lag = st.sidebar.number_input("Décalage référence historique (jours)", min_value=days, max_value=90, value=max(days,21))
 air_days = st.sidebar.selectbox("Fenêtre Airflow (jours)", [7, 1, 30])
 auto = st.sidebar.checkbox("Actualisation automatique (60 s)", value=True)
 st.sidebar.button("Actualiser maintenant", on_click=st.cache_data.clear)
@@ -42,7 +42,7 @@ def airflow(days):
     auth = (user,password) if user and password else None
     token = os.getenv("KAN24_AIRFLOW_TOKEN")
     headers = {"Authorization": "Bearer "+token} if token else {}
-    ids = os.getenv("KAN24_DAG_IDS", "air_quality_daily_aggregation,air_quality_model_approval,air_quality_backfill")
+    ids = os.getenv("KAN24_DAG_IDS", "air_quality_alert_test,air_quality_daily_aggregation,air_quality_model_approval,air_quality_backfill")
     now = datetime.now(timezone.utc)
     since = now-timedelta(days=days)
     rows = []
@@ -57,7 +57,10 @@ def airflow(days):
         except Exception as exc:
             status = getattr(getattr(exc,"response",None),"status_code",None)
             rows.append({"DAG":dag_id,"État":f"Indisponible ({status or type(exc).__name__})"})
-    return rows, f"Exécutions démarrées entre {since:%Y-%m-%d %H:%M} et {now:%Y-%m-%d %H:%M} UTC."
+    for row in rows:
+        row["Début fenêtre UTC"] = since.isoformat()
+        row["Fin fenêtre UTC"] = now.isoformat()
+    return rows, f"Exécutions démarrées entre {since.isoformat()} et {now.isoformat()}."
 
 
 @st.fragment(run_every=60 if auto else None)
@@ -129,7 +132,8 @@ def display():
         else:
             st.info("Dérive non calculable : minimum 10 vecteurs horaires par période et variance de référence non nulle. Ajuster la référence si nécessaire.")
         st.caption("Écart absolu des moyennes / écart-type de référence. Seuil indicatif : 1. Mesure de dérive de moyenne, pas un test statistique de distribution. Référence historique explicite, pas nécessairement le jeu d'entraînement.")
-        st.download_button("Exporter le rapport de dérive",drift.to_csv(index=False).encode("utf-8-sig"),"kan24_drift.csv","text/csv")
+        export_drift = drift.assign(debut_utc=data["start"], fin_utc=data["end"], reference_debut_utc=data["reference_start"], reference_fin_utc=data["reference_end"])
+        st.download_button("Exporter le rapport de dérive",export_drift.to_csv(index=False).encode("utf-8-sig"),"kan24_drift.csv","text/csv")
     st.divider()
     st.subheader("Monitoring des DAGs Airflow")
     rows, note = airflow(air_days)
@@ -141,3 +145,4 @@ def display():
         st.info("Aucun résultat Airflow disponible.")
     st.caption("Taux de succès = succès / exécutions terminées (success ou failed). Durée moyenne = fin - début des exécutions terminées. N/D si aucune exécution terminée.")
 display()
+

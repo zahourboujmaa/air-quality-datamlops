@@ -25,8 +25,8 @@ def read_hourly(cur, start, end):
 
 
 @router.get("")
-def monitoring(days: int = Query(1, ge=1, le=7),
-               reference_lag: int = Query(17, ge=1, le=90)):
+def monitoring(days: int = Query(2, ge=1, le=7),
+               reference_lag: int = Query(21, ge=1, le=90)):
     if reference_lag < days:
         raise HTTPException(400, "La référence ne doit pas chevaucher la période actuelle.")
     from api.main import get_db_connection
@@ -93,3 +93,4 @@ def model():
                     metrics=metrics)
     except Exception as exc:
         return dict(shared_enabled=True, available=False, reason="Registre indisponible : "+type(exc).__name__)
+

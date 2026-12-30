@@ -66,7 +66,7 @@ simulée. Le rendu Streamlit, la reprise et la démonstration automatique relèv
 
 | Ticket | Éléments examinés | Limite du contrôle |
 | --- | --- | --- |
-| KAN-1 | Compose validé au build Jenkins 2 sur main. | Aucun redémarrage complet ici. |
+| KAN-1 | Historique : Compose validé au build Jenkins 2 (avant intégration de Streamlit). | Aucun redémarrage complet ici. |
 | KAN-2 | Format du simulateur dans producer/producer.py. | Exemple construit, sans lecture du broker. |
 | KAN-3 | Chemin spark/stream_kan14.py utilisé par le vérificateur. | Le consommateur historique est distinct. |
 | KAN-4 et KAN-5 | Agrégat quotidien et tests test_air_quality_aggregation.py. | Aucun DAG planifié exécuté ici. |
@@ -74,7 +74,7 @@ simulée. Le rendu Streamlit, la reprise et la démonstration automatique relèv
 | KAN-7 | Tests de découpage et de sélection du candidat disponibles. | Aucun entraînement ni changement de champion dans ce contrôle. |
 | KAN-8 | GET /measurements et filtre capteur sur la session temporaire. | /retrain non appelé. |
 | KAN-9 et KAN-10 | Client Python, conversion, seuils et indicateurs. | Confirmer le rendu et les dates mixtes avec KAN-23. |
-| KAN-11 | Service Streamlit absent du Compose du build 2. | Intégration suivie séparément, disponibilité à confirmer. |
+| KAN-11 | Historique : Streamlit absent du Compose au build 2. | Intégré depuis ; présence actuelle documentée par main caf0313, Jenkins #11 réussi le 30/12 (statut de service partagé à vérifier séparément). |
 
 ## Relecture avant clôture
 
@@ -85,3 +85,4 @@ pour chaque ligne. Préciser le nom, la date, la révision et les éventuelles r
 - [ ] ML — ordre des huit entrées, heures closes et définition de la cible.
 - [ ] Dashboard — clé, seuils, valeurs nulles et interprétation UTC.
 - [ ] Relecture proposée à Abdeljabbar KHABBANE. Conserver les avis dans KAN-13.
+
