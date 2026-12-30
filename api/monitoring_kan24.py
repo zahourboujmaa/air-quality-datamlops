@@ -78,7 +78,9 @@ def model():
     if not uri or not name:
         return dict(shared_enabled=True, available=False,
                     reason="KAN22_URI et KAN22_MODELE explicites requis (pas de défaut de simulation).")
-    if "simulation" in name.lower():
+    demo = (name == "pm25-h1-strict-simulation" and os.getenv("KAN30_DEMO") == "1"
+            and uri.startswith("file:///") and alias == "champion")
+    if "simulation" in name.lower() and not demo:
         return dict(shared_enabled=True, available=False,
                     reason="Modèle de simulation exclu du monitoring du champion de production.")
     try:
@@ -86,11 +88,13 @@ def model():
         client = MlflowClient(tracking_uri=uri, registry_uri=uri)
         v = client.get_model_version_by_alias(name, alias)
         run = client.get_run(v.run_id)
+        if demo and (run.data.params.get("simulation", "").lower() != "true"
+                     or run.data.params.get("contract") != "closed_hour_plus_two_v1"):
+            raise ValueError("Contrat de simulation absent")
         metrics = {k: run.data.metrics[k] for k in ("mae_test", "mae_test_candidat",
                    "mae_reference_persistance","mae_test_persistance") if k in run.data.metrics}
         return dict(shared_enabled=True, available=v.status == "READY", model_name=name,
                     model_version=str(v.version), alias=alias, run_id=v.run_id, status=v.status,
-                    metrics=metrics)
+                    metrics=metrics, simulation=demo)
     except Exception as exc:
         return dict(shared_enabled=True, available=False, reason="Registre indisponible : "+type(exc).__name__)
-
