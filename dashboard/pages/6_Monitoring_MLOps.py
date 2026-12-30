@@ -70,6 +70,8 @@ def display():
     try:
         model = api("/model")
         if model.get("available"):
+            if model.get("simulation"):
+                st.info("Champion de simulation isolé. La cible est la prochaine heure UTC. Les scores en ligne nécessitent une heure cible terminée.")
             a,b,c = st.columns(3)
             a.metric("Modèle",model["model_name"])
             b.metric("Version de l'alias",model["model_version"])
@@ -145,4 +147,3 @@ def display():
         st.info("Aucun résultat Airflow disponible.")
     st.caption("Taux de succès = succès / exécutions terminées (success ou failed). Durée moyenne = fin - début des exécutions terminées. N/D si aucune exécution terminée.")
 display()
-

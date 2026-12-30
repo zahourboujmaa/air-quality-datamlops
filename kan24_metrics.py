@@ -46,8 +46,15 @@ def aligned_predictions(payloads, hourly, start, end):
             sensor, name, version = [str(p[k]) for k in ("sensor_id", "model_name", "model_version")]
             if any(p[k] is None or not str(p[k]).strip() for k in ("sensor_id","model_name","model_version")):
                 continue
+            if name == "pm25-h1-strict-simulation":
+                issued = utc(p["issued_at"])
+                valid = (p["forecast_contract"] == "closed_hour_plus_two_v1"
+                         and target == floor_hour(event)+HOUR and event <= issued <= processed < target)
+            else:
+                valid = ("forecast_contract" not in p and target == floor_hour(event)
+                         and event <= processed < target+HOUR)
             if not (start <= target < end and target == floor_hour(target)
-                    and target == floor_hour(event) and event <= processed < target+HOUR
+                    and valid
                     and isfinite(yhat)):
                 continue
             key = sensor, target, name, version
