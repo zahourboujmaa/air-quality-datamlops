@@ -1,0 +1,11 @@
+# Overlay for compose.demo.yml only. Run as a dedicated Compose project.
+x-strict: &strict
+  KAN22_MODELE: pm25-h1-strict-simulation
+  KAN22_ALIAS: champion
+services:
+  init:
+    environment: *strict
+  api:
+    environment: *strict
+  consumer:
+    environment: *strict
