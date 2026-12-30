@@ -7,15 +7,16 @@ from pathlib import Path
 from kafka.admin import KafkaAdminClient, NewTopic
 from kafka.errors import TopicAlreadyExistsError
 from spark.stream_kan14 import connect, setup, BROKER
-from mlflow_app import train
+from strict_h1 import NAME, publish
 from kan22 import Registre
 
 
 def main():
     uri = os.environ["KAN22_URI"]
+    strict = os.getenv("KAN22_MODELE") == NAME
     if (os.getenv("KAN30_DEMO") != "1" or os.getenv("POSTGRES_DB") != "air_demo"
-            or os.getenv("KAN22_MODELE") != "pm25-simulation-demo"
-            or os.getenv("KAN22_ALIAS") != "demo" or uri != os.getenv("MLFLOW_TRACKING_URI")
+            or os.getenv("KAN22_MODELE") not in (NAME, "pm25-simulation-demo")
+            or os.getenv("KAN22_ALIAS") != ("champion" if strict else "demo") or uri != os.getenv("MLFLOW_TRACKING_URI")
             or not uri.startswith("file:///") or os.getenv("KAN30_SOURCE")):
         raise RuntimeError("Utiliser exclusivement l'environnement de démonstration")
     with closing(KafkaAdminClient(bootstrap_servers=BROKER)) as admin:
@@ -40,6 +41,11 @@ def main():
                          AND timestamp >= %s AND timestamp < %s)
                         ON CONFLICT DO NOTHING""",
                         (f"CAP_{i:03}", t, pm, pm*1.4, f"CAP_{i:03}", t, t+timedelta(hours=1)))
+    if strict:
+        report, _ = publish("/registry")
+        print("Simulation stricte", report)
+        return
+    from mlflow_app import train
     r = Registre()
     run = train.main()
     version = train.mlflow.register_model(f"runs:/{run['run_id']}/model", r.nom)
